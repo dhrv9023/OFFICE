@@ -62,6 +62,11 @@ describe('settings: tabs', () => {
     expect(appearance).toHaveAttribute('aria-selected', 'true');
 
     fireEvent.keyDown(appearance, { key: 'ArrowRight' });
+    const ai = screen.getByRole('tab', { name: 'AI provider' });
+    expect(ai).toHaveAttribute('aria-selected', 'true');
+    expect(router.state.location.search).toBe('?tab=ai');
+
+    fireEvent.keyDown(ai, { key: 'ArrowRight' });
     const data = screen.getByRole('tab', { name: 'Workspace data' });
     expect(data).toHaveAttribute('aria-selected', 'true');
     expect(data).toHaveFocus();

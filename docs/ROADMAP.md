@@ -103,6 +103,48 @@ See [PHASE_1_8_REPORT.md](PHASE_1_8_REPORT.md). The safety and execution layer, 
 
 ## Phase 2 — AI integration foundation
 
+### 2.0 Agent runtime foundation — ✅ complete
+
+See [PHASE_2_0_REPORT.md](PHASE_2_0_REPORT.md). No AI calls and no registered provider:
+
+- **Runtime:** validated run lifecycle, one active run per employee, cancellation, timeouts, budgets, and retries through the Phase 1.8 pipeline.
+- **Provider interface and proposals:** a provider-independent interface, with structural validation of action proposals.
+- **Reads:** a scoped read API with explicit read permissions.
+- **Configuration:** a versioned, founder-only `AgentConfig`; credentials are kept out of the workspace (session vault).
+- **Data:** a `Message` model and command; schema v5.
+
+### 2.1 First real AI employee — ✅ complete (verified on real Gemini)
+
+See [PHASE_2_1_REPORT.md](PHASE_2_1_REPORT.md).
+
+- **Provider:** Google Gemini behind `ModelProvider`, through a local provider service that holds the key.
+- **Founder screens:**
+  - a write-only key UI;
+  - per-employee configuration;
+  - Instruct and run history, with approval continuation;
+  - a functional Talk.
+- **Runs:** durable runs and usage (schema v6), with reload recovery.
+- **Model tools:** read tools mapped one-to-one to `readerFor`.
+- **Approvals:** expiry as a founder policy.
+
+### 2.2 Reliable multi-tab agent runtime — ✅ implemented and verified in two real tabs (pending founder review)
+
+See [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
+
+- **Ownership:** one exclusive Web Lock per employee; every start, resume, retry, cancel and take-over runs under it. A lost tab's lock is released by the browser and another tab closes its run as `interrupted` (never replayed).
+- **Persistence:** write-ahead before every model call; run-only conflict rebase with per-run compare-and-swap; "keep this version" refuses to undo agent history.
+- **Coordination:** `BroadcastChannel` save announcements and forwarded cancels; decided runs queue for a busy lock; a minute sweep and tab focus re-check.
+- **Exception agreed with the founder:** the OpenAI-compatible "model connections" provider written during this phase was kept (it is outside the reliability scope).
+
+### 2.3 Next (recommended)
+
+- Runs in their own IndexedDB object store with per-run versions (removes save conflicts between agent writes and human edits in another tab).
+- Tune prompts on real transcripts across more models (the live test passes on `gemini-3.5-flash-lite`).
+- Streaming, more proposal tools (meetings, projects), per-model price tables, run-finished notifications.
+- A backend design spike: authentication, a secret manager, per-user authorization.
+
+### Later in Phase 2
+
 - Real `AgentService` implementations behind provider registry (bring-your-own API key, stored locally or via small proxy).
 - Task execution lifecycle (queued → running → streaming → artifact → review), cancellation, retries, cost/usage tracking.
 - Artifacts model (documents, code, designs) with viewers.
@@ -131,7 +173,7 @@ See [PHASE_1_8_REPORT.md](PHASE_1_8_REPORT.md). The safety and execution layer, 
 
 ## Cross-cutting backlog
 
-- Multi-tab consistency (BroadcastChannel / storage events).
+- Multi-tab consistency — done for agent runs and saves in Phase 2.2; a per-run object store remains (2.3).
 - Custom sprite sheets and tilesets replacing procedural textures (art pass towards the reference); Reception and Lounge rooms; sound design.
 - Internationalisation.
 - E2E tests (Playwright).

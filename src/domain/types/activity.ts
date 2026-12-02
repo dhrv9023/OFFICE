@@ -26,6 +26,8 @@ export const ACTIVITY_EVENT_TYPES = [
   'approval.rejected',
   'approval.cancelled',
   'approval.stale',
+  'approval.expired',
+  'settings.changed',
 ] as const;
 export type ActivityEventType = (typeof ACTIVITY_EVENT_TYPES)[number];
 

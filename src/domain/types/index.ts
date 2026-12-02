@@ -12,3 +12,5 @@ export * from './workspace';
 export * from './access';
 export * from './agentConfig';
 export * from './message';
+export * from './run';
+export * from './settings';

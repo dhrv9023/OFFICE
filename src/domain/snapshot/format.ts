@@ -15,7 +15,7 @@ export const SNAPSHOT_FORMAT = 'project-hq-workspace';
  * Version of the data SHAPE inside a snapshot. Bump it whenever a domain type
  * changes in a way old data does not satisfy, and add a migration (migrations.ts).
  */
-export const SNAPSHOT_SCHEMA_VERSION = 5;
+export const SNAPSHOT_SCHEMA_VERSION = 6;
 
 export interface WorkspaceSnapshot {
   readonly format: typeof SNAPSHOT_FORMAT;
@@ -59,6 +59,8 @@ export function toRecords(state: WorkspaceState): WorkspaceRecords {
     // Configurations hold no credentials (there is no field for them); exported as is.
     agentConfigs: Object.values(state.agentConfigs),
     messages: state.messages,
+    runs: state.runs,
+    settings: state.settings,
   };
 }
 

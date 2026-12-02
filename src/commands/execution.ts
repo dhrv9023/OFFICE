@@ -1,3 +1,4 @@
+import { approvalExpiry, isExpired } from '@/domain/rules/runs';
 import {
   conflict,
   invalidReference,
@@ -289,6 +290,7 @@ export function requestAction(
     policyReason,
     status: 'pending',
     createdAt: now,
+    expiresAt: approvalExpiry(now, state.settings),
     decidedAt: null,
     decidedBy: null,
     decisionNote: '',
@@ -368,6 +370,15 @@ export function approveRequest(
   const note = (input.note ?? '').trim().slice(0, 500);
   const requester = state.employees[approval.requesterId];
   const agent: Actor = { kind: 'agent', employeeId: approval.requesterId };
+
+  // 0. An expired request can never be applied (Phase 2.1).
+  if (isExpired(approval.expiresAt, now)) {
+    const expired = expireOne(state, approval, now, context);
+    return ok({
+      state: expired.state,
+      value: { approval: expired.approval, execution: expired.execution },
+    });
+  }
 
   const markStale = (reason: DomainError) => {
     const stale: ApprovalRequest = {
@@ -486,6 +497,69 @@ function close(
     }),
   ]);
   return ok({ state: next, value: { approval: closed, execution: ended } });
+}
+
+/** Marks one pending approval and its execution expired. Nothing is applied. */
+function expireOne(
+  state: WorkspaceState,
+  approval: ApprovalRequest,
+  now: string,
+  context: Omit<CommandContext, 'actor'> & { actor: Actor },
+): { state: WorkspaceState; approval: ApprovalRequest; execution: Execution | null } {
+  const expired: ApprovalRequest = {
+    ...approval,
+    status: 'expired',
+    decidedAt: now,
+    decidedBy: 'system',
+    decisionNote: 'No decision before the request expired.',
+  };
+  const execution = state.executions.find((item) => item.id === approval.executionId);
+  const ended: Execution | null = execution
+    ? {
+        ...execution,
+        status: 'expired',
+        completedAt: now,
+        error: {
+          code: 'approval_expired',
+          message: 'The approval request expired; nothing was applied.',
+        },
+      }
+    : null;
+  let next = replaceApproval(state, expired);
+  if (ended) next = replaceExecution(next, ended);
+  const requester = state.employees[approval.requesterId]?.name ?? 'An employee';
+  next = withEvents(next, [
+    activityEvent({ ...context, actor: { kind: 'system' } }, now, {
+      eventType: 'approval.expired',
+      description: `${requester}'s request expired without a decision: ${approval.summary}.`,
+      employeeId: approval.requesterId,
+    }),
+  ]);
+  return { state: next, approval: expired, execution: ended };
+}
+
+/**
+ * Housekeeping (Phase 2.1): every pending approval past its expiry becomes
+ * `expired`, and so does its execution. Never applies anything. Run by the
+ * application on start-up and on a timer, as the system.
+ */
+export function expireApprovals(
+  state: WorkspaceState,
+  _input: undefined,
+  context: CommandContext,
+): DomainResult<{ state: WorkspaceState; value: { expired: readonly ApprovalId[] } }> {
+  const now = context.clock.now();
+  let next = state;
+  const expired: ApprovalId[] = [];
+  for (const approval of state.approvals) {
+    if (approval.status !== 'pending' || !isExpired(approval.expiresAt, now)) continue;
+    next = expireOne(next, approval, now, context).state;
+    expired.push(approval.id);
+  }
+  if (expired.length === 0) {
+    return err(conflict('no_change', 'No approval request has expired.'));
+  }
+  return ok({ state: next, value: { expired } });
 }
 
 /** The founder rejects. A rejected request never runs. */

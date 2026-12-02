@@ -15,6 +15,8 @@ import tseslint from 'typescript-eslint';
  *  - IndexedDB (idb) is used only inside services/storage.
  *  - commands/ is the only writer of business state: nothing else may import
  *    stores/internal (the writable store).
+ *  - runtime/ receives gateways and readers by injection (Phase 2.0).
+ *  - UI components never import provider credentials or the runtime's root.
  */
 /**
  * Each rule is `[patterns, message]`. `patterns` is a list of gitignore-style globs,
@@ -50,6 +52,10 @@ const SERVICES_STAND_ALONE = [
     '@/app/**',
   ],
   'services/ are framework-free adapters: they must not depend on commands or UI.',
+];
+const CREDENTIALS_STAY_OUT = [
+  ['@/providers', '@/providers/**', '@/runtime/runtime', '@/runtime/tools'],
+  'UI reaches models only through @/app/agentRuntime, and provider credentials only through the write-only @/services/providerService client (Phase 2.1). API keys never enter the browser.',
 ];
 const NO_STORE_WRITES = [
   ['@/stores/internal/**', '**/stores/internal/**'],
@@ -188,12 +194,44 @@ export default defineConfig(
     },
   },
   {
+    // Provider adapters translate and transport; they never touch app state.
+    files: ['src/providers/**'],
+    rules: restrict(
+      [
+        [
+          '@/stores',
+          '@/stores/**',
+          '@/commands',
+          '@/commands/**',
+          '@/features/**',
+          '@/components/**',
+          '@/app/**',
+          'react',
+          'react-*',
+        ],
+        'providers/ are adapters behind ModelProvider: no stores, commands or UI.',
+      ],
+      PHASER_ONLY_IN_GAME,
+      IDB_ONLY_IN_STORAGE,
+    ),
+  },
+  {
     files: ['src/stores/**'],
     rules: restrict(PHASER_ONLY_IN_GAME, IDB_ONLY_IN_STORAGE),
   },
   {
-    files: ['src/app/**', 'src/components/**', 'src/features/**', 'src/hooks/**'],
+    files: ['src/app/**'],
     rules: restrict(PHASER_ONLY_IN_GAME, NO_STORE_WRITES, IDB_ONLY_IN_STORAGE),
+  },
+  {
+    // Ordinary UI never sees provider credentials or the runtime's composition root.
+    files: ['src/components/**', 'src/features/**', 'src/hooks/**'],
+    rules: restrict(
+      PHASER_ONLY_IN_GAME,
+      NO_STORE_WRITES,
+      IDB_ONLY_IN_STORAGE,
+      CREDENTIALS_STAY_OUT,
+    ),
   },
   {
     files: ['src/services/**'],
@@ -218,5 +256,14 @@ export default defineConfig(
   { files: ['**/*.js', '**/*.mjs'], extends: [tseslint.configs.disableTypeChecked] },
   // Browser verification scripts run in Node and drive Chrome; development only.
   { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  // The local provider service (Phase 2.1): Node only, no app code.
+  {
+    files: ['server/**/*.ts'],
+    languageOptions: { globals: globals.node },
+    rules: restrict([
+      ['@/*', '@/**', 'react', 'react-*'],
+      'server/ is a standalone Node service: it shares no code with the browser app.',
+    ]),
+  },
   prettier,
 );

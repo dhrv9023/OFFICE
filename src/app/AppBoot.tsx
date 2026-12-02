@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { workspaceLifecycle } from '@/commands';
 import { useAppStatus } from '@/stores/appStatus';
+import { startAgentServices } from './agentRuntime';
 import { BootGate } from './BootGate';
 
 /** Starts hydration once and gates the application on the result. */
@@ -11,6 +12,9 @@ export function AppBoot({ children }: { children: ReactNode }) {
     // Idempotent, so React StrictMode's double effect run starts it only once.
     void workspaceLifecycle.initialize();
   }, []);
+
+  const ready = phase.status === 'ready';
+  useEffect(() => (ready ? startAgentServices() : undefined), [ready]);
 
   return (
     <BootGate phase={phase} lifecycle={workspaceLifecycle}>

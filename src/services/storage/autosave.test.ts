@@ -52,7 +52,7 @@ async function setup() {
   const baseline = await controlled.storage.save(
     {
       format: 'project-hq-workspace',
-      schemaVersion: 5,
+      schemaVersion: 6,
       savedAt: 'seed',
       workspace: {
         departments: [],
@@ -67,6 +67,8 @@ async function setup() {
         executions: [],
         agentConfigs: [],
         messages: [],
+        runs: [],
+        settings: { approvalExpiryMinutes: 1440 },
       },
     },
     { expectedRevision: null },

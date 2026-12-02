@@ -404,6 +404,85 @@ A timestamp-based version was tried first. A flaky UI test exposed that two edit
 **Decision**: `gatewayFor(employeeId)` returns a frozen object with `request`, `retry` (own executions only) and `cancel` (own requests only), bound to that employee by the application. A runner holding a gateway cannot claim another identity, and has no access to the raw commands or to workspace import, export and reset (which remain founder UI functions in the lifecycle). An "external integration" actor kind is not added until something uses it.
 **Limitation**: This is a local, single-user app. Code running in the page could still construct a founder actor. The boundary is meaningful for agent runners that are only ever given a gateway (and, later, for a server that holds the founder's session).
 
+## TD-76: Explicit read permissions; reads never "ask first"
+
+**Decision**: Agents read only through `readerFor(employeeId)`, a frozen set of purpose-built views. Each view needs an explicit read permission (`employee.read`, `task.read`, `project.read`, `meeting.read`, `message.read`) whose scope covers the resource. Write permissions never imply read permissions. Reads don't go through the approval policy, so a read grant can't be marked "ask me first". The flag is refused, not ignored, and the Access dialog says "Reading never needs approval" instead.
+**Alternatives**: Deriving reads from write grants (rejected: it silently widens access); approval-gated reads (rejected: a run would stall on every lookup, and the founder can simply not grant the read).
+
+## TD-77: The agent runtime holds capabilities; the pipeline holds the truth
+
+**Decision**: `createAgentRuntime` receives gateways, readers, a read-only configuration lookup, a provider registry, a credential source and a "can we save?" check, nothing else. Lint stops `runtime/` from importing commands, stores, storage, Phaser or UI. Runs have validated states and one active run per employee. Run records are in memory (capped at 200 finished runs). Everything durable is the pipeline's `Execution`, `ApprovalRequest` and activity. Retries go through `gateway.retry` only for executions recorded as `failed`, keyed `retry:<executionId>`, so a repeated retry hits the idempotency record.
+**Consequences**: Nothing the runtime does can skip authorization or approval. Run history doesn't survive a reload (to be persisted in Phase 2.1).
+
+## TD-78: No Web Worker for agent runs (yet)
+
+**Decision**: Runs execute on the main thread. The gateway and reader are synchronous over the main-thread store, and model calls are network-bound. A worker would need a proxied gateway and reader, and adds no safety inside one page.
+**Revisit when**: local inference or heavy prompt processing arrives. A worker must then get only a proxied gateway and reader for one employee, never the store or a founder actor.
+
+## TD-79: Provider credentials never enter the workspace
+
+**Decision**: No domain type has a credential field, and configuration patches with credential-like fields are refused. The runtime asks a `CredentialSource` at call time and passes the key to that call only. The app ships an in-memory **session vault** (gone on reload), and it is not presented as secure. UI components, features and hooks can't import the vault or the runtime's composition root (lint). The recommended durable option is a local or server proxy that holds keys and calls providers, then an OS keychain for a desktop shell. Browser storage is rejected.
+
+## TD-80: Schema version 5
+
+**Decision**: Adds `agentConfigs` (one unconfigured configuration per employee) and `messages` (empty). Migration 4 → 5 adds each profile's role-default **read** grants, keeps existing grants as they were, and widens nothing. Timestamps come from the employee's own `createdAt` (deterministic). The v3 → v4 migration filters out the v5 read grants so its output stays identical to the Phase 1.8 release. Verified on a real stored v4 record in the browser, with the pre-migration backup.
+
+## TD-81: The API key lives in a local provider service, never in the browser
+
+**Decision**: A small Node service (`server/`, bound to 127.0.0.1) holds model API keys, either from its environment or from a 0600 file outside the repo, and makes every provider call. The browser reaches it through the dev/preview proxy at `/api/provider-service`. Credential endpoints are write-only. Requests are refused for a non-loopback Host, a foreign Origin, a write without an Origin, or a missing client header. The Phase 2.0 in-browser session vault is removed.
+**Alternatives rejected**:
+
+- _Browser storage, with or without in-page encryption_: any script in the page can read it, and it leaks into backups.
+- _Calling Gemini directly from the browser_: exposes the key on the wire to page scripts.
+- _A Vite-only middleware_: disappears in a production build.
+- _Committing now to a hosted backend_: out of scope, and premature.
+
+**Consequences**: AI employees need `npm run provider-service` running. Deploying beyond one machine needs a real backend (authentication, a secret manager, per-user authorization), which can replace the service without browser changes.
+
+## TD-82: Durable runs written by a validated recorder
+
+**Decision**: Runs are workspace data (schema v6), written only through `runRecorder`. Like the executor, it is handed only to the runtime's composition root, never to a model or a gateway. Every write passes `validateRun` and `checkRunUpdate`: the shared lifecycle table, no reopening, append-only steps, nothing key-shaped. Runs keep summaries plus a resumable transcript. Executions remain the record of what changed.
+**Alternatives rejected**: _Recording runs through the gateway as actions_ (every run update would become an execution and need permissions). _Keeping runs in memory_ (Phase 2.0; history and pending approvals were lost on reload).
+
+## TD-83: Approval continuation is event-driven, single-flight, and survives reloads
+
+**Decision**: A run waiting for approval re-reads its pending executions' recorded status on every workspace change, with no timer polling. When all are decided, it resumes once (a per-run guard), with the real outcome in place of the placeholder. On start-up, `recover()` re-attaches runs that are waiting and closes runs that were working as `interrupted`. An expired approval ends the run (`timed_out`, `approval_expired`) without resuming the model. Retries are their own runs, so the run that created an approval always owns it.
+**Alternatives rejected**: _Completing the run at approval_ (Phase 2.0; the model never learned the outcome). _Resuming an interrupted mid-call run after a reload_ (the provider call is lost, and replaying it could duplicate actions).
+
+## TD-84: Model tools are the scoped reader and the gateway, nothing else
+
+**Decision**: `read_*`/`list_*` tools wrap `readerFor` one-to-one (three list reads were added to the reader, not to the tools). `propose_*` tools build validated proposals for the gateway, keyed per run by content, so identical proposals run once. Tools are offered per current grant, recomputed every call. Refusals reach the model as one generic `not_available` (no existence oracle). Read results are wrapped as `untrusted_data`.
+**Alternatives rejected**: _A generic "propose any action" tool with a JSON string_ (weaker schemas, worse model behaviour). _Detailed refusal messages to the model_ (they leak titles of resources it may not read).
+
+## TD-85: Approval expiry is a founder policy enforced in the pipeline
+
+**Decision**: Every approval gets `expiresAt` from `settings.approvalExpiryMinutes` (default 24 h; 15 min to 7 days; founder-only `settings.manage`). Approving after expiry marks the request `expired` and applies nothing, even before any sweep. `expireApprovals` runs on start-up and every minute. It is the only action the **system** actor may perform.
+**Alternatives rejected**: _Client-side timers only_ (a request decided after a reload could slip through). _Silent deletion of old requests_ (loses the audit trail).
+
+## TD-86: Gemini as the first provider, with no hard-coded model
+
+**Decision**: `createGeminiProvider` implements `ModelProvider` over `generateContent` with function calling. It echoes the model's parts verbatim, because call signatures must be returned, and drops "thought" parts. It reports `reportsCost: false`, so a cost budget refuses to start rather than pretend to be enforced. Model IDs come from the provider's own model list or free entry. Real-provider tests are opt-in (`PROJECT_HQ_LIVE_TESTS=1`).
+
+## TD-87: One exclusive Web Lock per employee owns run execution across tabs
+
+**Decision**: Runs execute only while holding `project-hq:agent:<employeeId>` (Web Locks API). The holder syncs from disk, re-reads the run, acts, and releases only after its writes are on disk. Lost tabs are detected by the browser releasing their locks; queued lock requests take over and close the run as `interrupted`. A `BroadcastChannel` carries two signals only (“saved revision N”, “cancel run X”), never data.
+**Alternatives rejected**: _Leases with heartbeats in IndexedDB_ (clock- and timer-dependent, needs fencing tokens; Web Locks gives crash release for free). _A lock per run_ (two runs for one employee could start in two tabs at once). _Leader election of one tab for all runs_ (a background tab would execute work started in another; more failure modes). _Moving runs to a SharedWorker_ (not available on all target browsers; a larger rewrite).
+
+## TD-88: A run whose tab was lost is closed, never replayed
+
+**Decision**: A run found `preparing`/`running` with no owner is closed as `failed` (`interrupted`). Its provider call may have happened and been billed with the response never saved; replaying it could repeat business actions. Actions and run steps are saved in one atomic workspace write, so an action is either recorded with its step or did not happen. Retry stays an explicit founder action, as its own run.
+**Alternatives rejected**: _Resuming from the last saved transcript_ (the model could propose again something already applied; content-keyed idempotency is per run, so a resumed copy would not be protected in every case).
+
+## TD-89: Run-only conflict rebase with per-run compare-and-swap; runs stay in the workspace record
+
+**Decision**: On a save conflict, a tab whose only unsaved changes are runs adopts the disk copy and re-applies them, each only if the disk copy of that run is unchanged since this tab last saw it and the change passes `checkRunUpdate`. Runs remain inside the single workspace record (decided with the founder for Phase 2.2).
+**Alternatives rejected**: _A separate run object store with per-run versions_ (removes most conflicts between agent writes and human edits, but needs database v2 and a migration; recorded as the next step). _Last-writer-wins merging_ (silently loses data).
+**Consequences**: While an agent is writing, a human edit saved in another tab within the same few milliseconds surfaces as an explicit save conflict (safe, occasionally noisy).
+
+## TD-90: One retry run per failed action
+
+**Decision**: `retryAction` on an action that already has a retry run returns that run (`repeated: true`) instead of recording another; the action itself was already idempotent in the gateway (`retry:<execution>`).
+
 ## Risk register
 
 Added with the isometric direction: **R15** depth-sorting artefacts with multi-tile furniture and walls (mitigate: front-most-tile rule, per-tile layers, wall cutaways); **R16** procedural pixel art falling well short of the reference (mitigate: texture-provider seam, dedicated art pass); **R17** blurry pixels at fractional zoom/DPR (mitigate: integer zoom, `pixelArt`, whole-pixel positions).
@@ -421,7 +500,7 @@ Added with the isometric direction: **R15** depth-sorting artefacts with multi-t
 | R9  | Over-engineering the AI seam before requirements are known                    | Medium     | Low    | Keep `AgentService` minimal; revisit in Phase 2                                                |
 | R10 | Office feels "dead" with no autonomous behaviour (and fake work is forbidden) | Medium     | Medium | Ambient cosmetic animation, clear status visuals, honest UX copy                               |
 | R11 | Tailwind v4 / Phaser version quirks with Vite                                 | Low        | Low    | Pin versions at scaffold; fall back to Tailwind v3 if needed                                   |
-| R12 | Multiple tabs overwrite each other's data                                     | Low        | Medium | Deferred; document, later use BroadcastChannel / storage lock                                  |
+| R12 | Multiple tabs overwrite each other's data                                     | Low        | Medium | Mitigated in 2.2: revision CAS, per-run CAS, Web Locks, BroadcastChannel sync (TD-87–89)       |
 | R13 | Accessibility gap: a canvas is opaque to screen readers                       | Medium     | Medium | All office actions reachable via React roster/panels; canvas treated as enhancement            |
 | R14 | Bundle size (Phaser) harms load                                               | Medium     | Low    | Lazy chunk, manual chunking, size budget check                                                 |
 

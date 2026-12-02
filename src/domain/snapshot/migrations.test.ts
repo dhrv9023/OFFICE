@@ -4,7 +4,13 @@ import { createHarness, unwrap } from '../../test/harness';
 import { OFFICE_LAYOUT } from '../seed';
 import { USER_ACTOR } from '../types';
 import { createSnapshot, SNAPSHOT_SCHEMA_VERSION } from './format';
-import { migrateV1ToV2, migrateV2ToV3, migrateV3ToV4, migrateV4ToV5 } from './migrations';
+import {
+  migrateV1ToV2,
+  migrateV2ToV3,
+  migrateV3ToV4,
+  migrateV4ToV5,
+  migrateV5ToV6,
+} from './migrations';
 import { restoreWorkspace } from './restore';
 
 /** A record exactly as a Phase 1.5 build saved it: schema 1, no deadlines, no meetings. */
@@ -40,8 +46,8 @@ function version1Record() {
 }
 
 describe('schema v1 → v2 (Phase 1.6)', () => {
-  it('is followed by v3 (Phase 1.7) and v4 (Phase 1.8)', () => {
-    expect(SNAPSHOT_SCHEMA_VERSION).toBe(5);
+  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0) and v6 (2.1)', () => {
+    expect(SNAPSHOT_SCHEMA_VERSION).toBe(6);
   });
 
   it('gives tasks no deadline and the workspace no meetings', () => {
@@ -252,5 +258,81 @@ describe('schema v4 → v5 (Phase 2.0)', () => {
   it('is deterministic', () => {
     const record = version4Record();
     expect(migrateV4ToV5(record.workspace)).toEqual(migrateV4ToV5(record.workspace));
+  });
+});
+
+describe('schema v5 → v6 (Phase 2.1)', () => {
+  /** A record as Phase 2.0 saved it: approvals without expiry, no runs, no settings. */
+  function version5Record() {
+    const h = createHarness();
+    const project = unwrap(h.commands.createProject(USER_ACTOR, { name: 'Website' }));
+    const task = unwrap(
+      h.commands.createTask(USER_ACTOR, {
+        projectId: project.id,
+        departmentId: DEPT.design,
+        title: 'Old moodboard',
+        assigneeId: EMP.sarah,
+      }),
+    );
+    unwrap(
+      h.commands.updateAccessProfile(USER_ACTOR, {
+        employeeId: EMP.alex,
+        status: 'active',
+        grants: [{ permission: 'task.delete', scope: 'any', requiresApproval: false }],
+      }),
+    );
+    unwrap(
+      h
+        .gatewayFor(EMP.alex)
+        .request(
+          { type: 'deleteTask', input: { taskId: task.id } },
+          { requestId: 'del-1', reason: 'Superseded.' },
+        ),
+    );
+    const record = JSON.parse(
+      JSON.stringify(createSnapshot(h.state(), '2026-03-01T00:00:00.000Z')),
+    ) as {
+      schemaVersion: number;
+      workspace: Record<string, unknown> & { approvals: Record<string, unknown>[] };
+    };
+    record.schemaVersion = 5;
+    delete record.workspace.runs;
+    delete record.workspace.settings;
+    for (const approval of record.workspace.approvals) delete approval.expiresAt;
+    return record;
+  }
+
+  it('gives approvals a deterministic expiry and adds empty runs and default settings', () => {
+    const record = version5Record();
+    const created = String(record.workspace.approvals[0]?.createdAt);
+    const restored = unwrap(restoreWorkspace(record, OFFICE_LAYOUT));
+    expect(restored).toMatchObject({ sourceVersion: 5, migrated: true });
+    const approval = restored.state.approvals[0];
+    expect(approval?.status).toBe('pending');
+    expect(Date.parse(approval?.expiresAt ?? '') - Date.parse(created)).toBe(24 * 60 * 60_000);
+    expect(restored.state.runs).toEqual([]);
+    expect(restored.state.settings).toEqual({ approvalExpiryMinutes: 24 * 60 });
+  });
+
+  it('is deterministic and leaves the original untouched', () => {
+    const record = version5Record();
+    const copy = JSON.parse(JSON.stringify(record)) as unknown;
+    expect(migrateV5ToV6(record.workspace)).toEqual(migrateV5ToV6(record.workspace));
+    expect(record).toEqual(copy);
+  });
+
+  it('refuses invalid run records on load instead of guessing', () => {
+    const record = version5Record();
+    const broken = {
+      ...record,
+      schemaVersion: 6,
+      workspace: {
+        ...record.workspace,
+        approvals: [],
+        settings: { approvalExpiryMinutes: 1440 },
+        runs: [{ id: 'run_1', status: 'flying' }],
+      },
+    };
+    expect(restoreWorkspace(broken, OFFICE_LAYOUT).ok).toBe(false);
   });
 });

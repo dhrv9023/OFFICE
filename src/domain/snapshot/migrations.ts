@@ -162,10 +162,47 @@ export function migrateV4ToV5(workspace: unknown): unknown {
   };
 }
 
-/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents). */
+/**
+ * v5 → v6 (Phase 2.1): approvals gain an expiry (their creation time plus the
+ * default 24 hours: deterministic; a pending request already past it is expired
+ * by the next sweep, never applied); the workspace gains an empty run history
+ * and the default settings. Nothing else changes.
+ */
+export const V6_DEFAULT_EXPIRY_MINUTES = 24 * 60;
+export function migrateV5ToV6(workspace: unknown): unknown {
+  if (!isRecord(workspace)) throw new Error('the workspace is not an object');
+  const approvals = Array.isArray(workspace.approvals)
+    ? (workspace.approvals as unknown[]).map((approval) => {
+        if (!isRecord(approval) || 'expiresAt' in approval) return approval;
+        const created = Date.parse(String(approval.createdAt));
+        if (Number.isNaN(created)) return approval; // left for the decoder to report
+        return {
+          ...approval,
+          expiresAt: new Date(created + V6_DEFAULT_EXPIRY_MINUTES * 60_000).toISOString(),
+        };
+      })
+    : workspace.approvals;
+  return {
+    ...workspace,
+    approvals,
+    runs: 'runs' in workspace ? workspace.runs : [],
+    settings:
+      'settings' in workspace
+        ? workspace.settings
+        : { approvalExpiryMinutes: V6_DEFAULT_EXPIRY_MINUTES },
+  };
+}
+
+/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents); v6: 2.1 (runs, expiry). */
 export const SNAPSHOT_MIGRATIONS: MigrationConfig = {
   currentVersion: SNAPSHOT_SCHEMA_VERSION,
-  migrations: { 1: migrateV1ToV2, 2: migrateV2ToV3, 3: migrateV3ToV4, 4: migrateV4ToV5 },
+  migrations: {
+    1: migrateV1ToV2,
+    2: migrateV2ToV3,
+    3: migrateV3ToV4,
+    4: migrateV4ToV5,
+    5: migrateV5ToV6,
+  },
 };
 
 export type MigrationError =

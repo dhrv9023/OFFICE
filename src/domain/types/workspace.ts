@@ -3,6 +3,8 @@ import type { ActivityEvent } from './activity';
 import type { AccessProfile, ApprovalRequest, Execution } from './access';
 import type { AgentConfig } from './agentConfig';
 import type { Message } from './message';
+import type { Run } from './run';
+import type { WorkspaceSettings } from './settings';
 import type { Department } from './department';
 import type { Employee } from './employee';
 import type { Meeting } from './meeting';
@@ -40,4 +42,8 @@ export interface WorkspaceState {
   readonly agentConfigs: EntityMap<EmployeeId, AgentConfig>;
   /** Founder ↔ employee messages, oldest first (Phase 2.0). */
   readonly messages: readonly Message[];
+  /** AI employee runs, oldest first (Phase 2.1). No credentials. */
+  readonly runs: readonly Run[];
+  /** Workspace-wide policy set by the founder (Phase 2.1). */
+  readonly settings: WorkspaceSettings;
 }

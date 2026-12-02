@@ -1,6 +1,7 @@
 import { createSeedWorkspace, OFFICE_LAYOUT } from '@/domain/seed';
 import { systemClock } from '@/services/clock';
 import { randomIdGenerator } from '@/services/ids';
+import { tabChannel } from '@/services/tabChannel';
 import { createIndexedDbStorage } from '@/services/storage/indexedDbStorage';
 import { appStore } from '@/stores/internal/appStore';
 import { workspaceStore } from '@/stores/internal/workspaceStore';
@@ -70,6 +71,10 @@ export const workspaceLifecycle: WorkspaceLifecycle = createWorkspaceLifecycle({
   onWorkspaceReplaced: () => {
     useUiStore.getState().reset();
   },
+  // Phase 2.2: other tabs of this workspace catch up from disk.
+  onSaved: (revision) => {
+    tabChannel.post({ type: 'saved', revision });
+  },
 });
 
 /**
@@ -97,3 +102,5 @@ export const executor = bound.executor;
 export const gatewayFor = bound.gatewayFor;
 /** Scoped reads for an AI employee's runner (Phase 2.0). */
 export const readerFor = bound.readerFor;
+/** Durable run records, for the agent runtime's composition root only (Phase 2.1). */
+export const runRecorder = bound.runRecorder;

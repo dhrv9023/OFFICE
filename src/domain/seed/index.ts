@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_SETTINGS } from '../types/settings';
 import { defaultAccessProfile } from '../rules/access';
 import { defaultAgentConfig } from '../rules/agentConfig';
 import { buildWorkspace } from '../rules/workspaceIntegrity';
@@ -33,6 +34,8 @@ export function createSeedWorkspace(): WorkspaceState {
       executions: [],
       agentConfigs: SEED_EMPLOYEES.map((employee) => defaultAgentConfig(employee, SEED_TIMESTAMP)),
       messages: [],
+      runs: [],
+      settings: DEFAULT_WORKSPACE_SETTINGS,
     },
     OFFICE_LAYOUT,
   );

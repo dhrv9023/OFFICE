@@ -17,6 +17,14 @@ export interface AutosaverDependencies {
   /** Subscribes to workspace changes; returns an unsubscribe function. */
   readonly subscribe: (listener: () => void) => () => void;
   readonly onStatus: (status: SaveStatus) => void;
+  /** After every successful write (Phase 2.2: tell other tabs). */
+  readonly onSaved?: (revision: number) => void;
+  /**
+   * A write was refused because another tab saved first. May bring this tab's
+   * state onto the newer copy (via `rebase` + a new state) and return true to try
+   * again; false leaves the conflict to the user, exactly as before.
+   */
+  readonly onConflict?: () => Promise<boolean>;
 }
 
 export interface Autosaver {
@@ -36,6 +44,14 @@ export interface Autosaver {
    * backup, then replaced. Nothing is ever overwritten without this call.
    */
   overwrite(): Promise<void>;
+  /** The state known to be on disk, its revision, and whether there are unsaved changes. */
+  current(): {
+    readonly baseline: WorkspaceState | null;
+    readonly revision: number | null;
+    readonly clean: boolean;
+  };
+  /** The copy on disk is now `state` at `revision` (adopted from another tab). */
+  rebase(state: WorkspaceState, revision: number | null): void;
 }
 
 /**
@@ -65,6 +81,8 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
   let settled: Promise<void> = Promise.resolve();
   /** Set by `overwrite()`: the next write replaces whatever is on disk (after a backup). */
   let overwriteNext = false;
+  /** Rebase attempts for the current write (bounded: never loop forever). */
+  let rebases = 0;
 
   const drain = async (): Promise<void> => {
     try {
@@ -92,9 +110,22 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
           saved = target;
           onStatus({ state: 'saved', at: savedAt });
         } catch (error) {
-          onStatus({ state: 'error', ...describeStorageError(error) });
+          const described = describeStorageError(error);
+          // Another tab saved first: let the owner try a safe rebase before asking the user.
+          if (
+            described.kind === 'conflict' &&
+            !overwriteNext &&
+            dependencies.onConflict &&
+            rebases < 3
+          ) {
+            rebases += 1;
+            if (await dependencies.onConflict()) continue;
+          }
+          onStatus({ state: 'error', ...described });
           return;
         }
+        rebases = 0;
+        dependencies.onSaved?.(revision);
       }
     } finally {
       draining = false;
@@ -142,6 +173,15 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
     async retry() {
       schedule();
       await waitUntilSettled();
+    },
+
+    current() {
+      return { baseline: saved, revision, clean: !draining && getState() === saved };
+    },
+
+    rebase(state, baselineRevision) {
+      saved = state;
+      revision = baselineRevision;
     },
 
     async overwrite() {

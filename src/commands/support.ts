@@ -144,6 +144,7 @@ export interface StateChanges {
   readonly approvals?: WorkspaceState['approvals'];
   readonly agentConfigs?: WorkspaceState['agentConfigs'];
   readonly messages?: WorkspaceState['messages'];
+  readonly settings?: WorkspaceState['settings'];
   readonly tasks?: WorkspaceState['tasks'];
   readonly notifications?: WorkspaceState['notifications'];
 }
@@ -173,6 +174,8 @@ export function commit(
     executions: state.executions,
     agentConfigs: changes.agentConfigs ?? state.agentConfigs,
     messages: changes.messages ?? state.messages,
+    runs: state.runs,
+    settings: changes.settings ?? state.settings,
     activity: appendCapped(state.activity, events, MAX_ACTIVITY_EVENTS),
     notifications: appendCapped(
       changes.notifications ?? state.notifications,

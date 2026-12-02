@@ -19,9 +19,10 @@ import { errorTitle } from '@/features/common/commandFeedback';
 import { useWorkspace } from '@/stores/workspace';
 import { describeInput } from './describeInput';
 import { ExecutionLog } from './ExecutionLog';
+import { RunsLog } from './RunsLog';
 import { APPROVAL_STATUS } from './statusLabels';
 
-type Tab = 'requests' | 'log';
+type Tab = 'requests' | 'runs' | 'log';
 
 /**
  * The founder's control room for AI employees: requests that need a decision,
@@ -30,7 +31,8 @@ type Tab = 'requests' | 'log';
 export function ApprovalsPage() {
   const workspace = useWorkspace((state) => state);
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get('tab') === 'log' ? 'log' : 'requests';
+  const requested = params.get('tab');
+  const tab: Tab = requested === 'log' || requested === 'runs' ? requested : 'requests';
   const pending = workspace.approvals.filter((approval) => approval.status === 'pending');
   const decided = [...workspace.approvals]
     .filter((approval) => approval.status !== 'pending')
@@ -56,6 +58,11 @@ export function ApprovalsPage() {
                 tab === 'requests' ? (
                   <Requests pending={pending} decided={decided} workspace={workspace} />
                 ) : null,
+            },
+            {
+              id: 'runs',
+              label: `Runs · ${String(workspace.runs.length)}`,
+              content: tab === 'runs' ? <RunsLog workspace={workspace} /> : null,
             },
             {
               id: 'log',
@@ -93,7 +100,7 @@ function Requests({
             compact
             icon={ShieldCheck}
             title="Nothing to decide"
-            description="No AI employee is connected yet. When they are, actions that need your approval wait here and nothing happens until you decide."
+            description="When an AI employee proposes an action that needs you, it waits here and nothing happens until you decide."
           />
         ) : (
           <ul className="flex flex-col gap-3">
@@ -171,6 +178,12 @@ function RequestCard({
           <p className="mt-0.5 text-sm text-muted">
             Requested by {requester?.name ?? approval.requesterId} ·{' '}
             <RelativeTime iso={approval.createdAt} />
+            {approval.status === 'pending' ? (
+              <>
+                {' '}
+                · expires <RelativeTime iso={approval.expiresAt} />
+              </>
+            ) : null}
           </p>
         </div>
       </div>
@@ -264,7 +277,12 @@ function DecisionDialog({
       return;
     }
     const { approval: decided } = result.value;
-    if (decided.status === 'stale') {
+    if (decided.status === 'expired') {
+      toast.error(
+        'Not applied: the request expired',
+        'Nobody decided in time, so it can never run.',
+      );
+    } else if (decided.status === 'stale') {
       toast.error('Not applied: the request is out of date', decided.decisionNote);
     } else if (decided.status === 'approved') {
       toast.success('Approved and applied', approval.summary);

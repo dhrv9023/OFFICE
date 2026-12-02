@@ -47,10 +47,12 @@ project-hq/
 │  │  ├─ workspace.ts         # read-only access + React hook
 │  │  ├─ selectors.ts         # pure queries and derived values
 │  │  └─ uiStore.ts           # selection (ephemeral, not business state)
-│  ├─ commands/               # handlers/ (pure), createCommands (binding), index (wired instance)
+│  ├─ commands/               # handlers/ (pure), createCommands (binding), execution, reads, index (wired instance)
+│  ├─ runtime/                # agent runtime (2.0–2.1): lifecycle, runtime, tools, provider port, proposals — capabilities injected
+│  ├─ providers/              # model provider adapters (2.1: Gemini), behind ModelProvider
 │  ├─ services/
 │  │  ├─ storage/             # StorageService interface + IndexedDB impl + migrations
-│  │  └─ agents/              # AgentService interface + ManualAgentService (no-op)
+│  │  └─ providerService.ts   # write-only client for the local provider service (2.1); no keys in the browser
 │  ├─ bridge/                 # Typed event bus + Phaser<->store adapter
 │  ├─ game/                   # PHASER ONLY
 │  │  ├─ createGame.ts
@@ -298,7 +300,7 @@ _Implemented in Phase 1.3; refined in Phase 1.5.1 (TD-51 – TD-54): Inter, one 
 
 ## 13. Enforced boundaries
 
-`eslint.config.js` encodes the dependency rule with `no-restricted-imports`: `domain/` may import nothing but itself; `game/` may not import React, stores, commands or UI; `bridge/` is framework-free; only `game/` may import Phaser, and UI reaches it solely through the lazy `@/game/createGame` entry point; only `services/storage/` may import `idb` or `fake-indexeddb`; only `commands/` may import the internal (writable) stores.
+`eslint.config.js` encodes the dependency rule with `no-restricted-imports`: `domain/` may import nothing but itself; `game/` may not import React, stores, commands or UI; `bridge/` is framework-free; only `game/` may import Phaser, and UI reaches it solely through the lazy `@/game/createGame` entry point; only `services/storage/` may import `idb` or `fake-indexeddb`; only `commands/` may import the internal (writable) stores; `runtime/` may import commands and services for types only, and never stores, storage, Phaser or UI (Phase 2.0); components, features and hooks may not import `@/services/credentials` or `@/app/agentRuntime` (Phase 2.0).
 
 ## 14. Theming
 
@@ -339,3 +341,96 @@ AI employees act through the **executor** (`commands/execution.ts`), reached onl
 | Retry              | Explicit, failed executions only, through the whole pipeline again                                                                                                    |
 
 Founder-only: managing access, deciding approvals, the founder's notifications, and workspace import, export and reset (lifecycle). Details and guarantees: [PHASE_1_8_REPORT.md](PHASE_1_8_REPORT.md).
+
+## Agent runtime (Phase 2.0)
+
+```
+Founder (UI) ──commands as `user`───────────────────────────────────────────────┐
+                                                                                │
+Agent runtime  src/runtime/  (composed in app/agentRuntime.ts)                  │
+ ├─ lifecycle      idle → preparing → running ⇄ proposals → completed           │
+ │                 (+ waiting_for_approval · failed · cancelled · timed_out)    │
+ ├─ coordinator    one active run per employee · cancel · timeout · budgets     │
+ ├─ provider port  ModelProvider registry (empty) · credential per call          │
+ ├─ reads          readerFor(id) → authorizeRead (explicit read grants)          │
+ └─ actions        gatewayFor(id).request / retry / cancel                       │
+                          │                                                      ▼
+                          └──▶ Phase 1.8 executor → bind(): identity → standing → permission/scope → approval
+                                         → pure handler → store → autosave → IndexedDB (schema v5)
+```
+
+- **The runtime holds capabilities, not data.** It gets gateways, readers, a read-only config lookup, the provider registry, a `CredentialSource` and a "can we save?" check. Lint forbids `runtime/` from importing commands, stores, storage, Phaser or UI (types only).
+- **Every change is a gateway request**, so authorization, approval, idempotency and the `Execution` record are Phase 1.8's. Run records are in memory, and the durable record is the pipeline's.
+- **Reads** go through `readerFor(employeeId)`: frozen, purpose-built views, each needing an explicit read permission. Writing never implies reading (TD-76).
+- **Configuration** (`AgentConfig` v1) is founder-only and validated. **Credentials** never enter the workspace: the session vault is memory only, and UI components can't import it (TD-79).
+- **No Web Worker** (TD-78). **No provider is registered**, so no run can start in the app.
+
+Details: [PHASE_2_0_REPORT.md](PHASE_2_0_REPORT.md).
+
+## First real AI employee (Phase 2.1)
+
+```
+ Browser ─────────────────────────────────────────────────────────────────────────────┐
+ │ UI (Instruct · Talk · Runs · Settings → AI provider)                                │
+ │   │ start / cancel / retry                    reads durable runs from the store     │
+ │   ▼                                                                                 │
+ │ Agent runtime (src/runtime)                                                         │
+ │   ├─ read tools ──▶ readerFor(id) ──▶ authorizeRead (explicit read grants)          │
+ │   ├─ propose_*  ──▶ validateProposal ──▶ gatewayFor(id) ──▶ Phase 1.8 pipeline      │
+ │   ├─ runRecorder (validated, durable: schema v6) ◀── every step                     │
+ │   ├─ approval continuation ◀── workspace change (founder decides / expiry sweep)    │
+ │   └─ ModelProvider ──▶ Gemini adapter (src/providers) ── no key ──┐                 │
+ └──────────────────────────────────────────────────────────────────┼──────────────────┘
+                                   /api/provider-service (same-origin proxy)
+                                                                    ▼
+                         Provider service (server/, 127.0.0.1) ── holds the key
+                                                                    │ x-goog-api-key
+                                                                    ▼
+                                                           Google Gemini API
+```
+
+- **Credentials** live only in the provider service (env or a 0600 file). The browser has a write-only client (`services/providerService.ts`) (TD-81).
+- **Runs** are workspace data written by `runRecorder`, using the same lifecycle table as the runtime (TD-82).
+- **Continuation** after approval is event-driven and single-flight. Reloads re-attach waiting runs and close interrupted ones (TD-83).
+- **Tools** are the scoped reader and the gateway. Refusals are generic to the model, and reads are wrapped as untrusted data (TD-84).
+- **Approvals expire** by founder policy. The system actor's only action is `expireApprovals` (TD-85).
+- **Boundaries enforced by lint:** `providers/` can't import stores, commands or UI; `server/` shares no code with the app; UI reaches models only through `app/agentRuntime`.
+
+Details: [PHASE_2_1_REPORT.md](PHASE_2_1_REPORT.md).
+
+## Multi-tab agent coordination (Phase 2.2)
+
+Every open tab has its own workspace in memory, its own autosaver and its own agent runtime. They share one IndexedDB record (with its revision counter), the browser's Web Locks, and a `BroadcastChannel`.
+
+```
+ Tab A                                   Tab B
+ runtime ──┐                    ┌── runtime
+           │  Web Lock           │
+           ├─ project-hq:agent:<employeeId>  (exclusive; released by the browser on close/crash)
+           │                    │
+ autosave ─┼── IndexedDB record (revision CAS) ──┼─ autosave
+           │                    │
+ tabChannel ── "saved r" · "cancel run X" ── tabChannel   (signals only, never data)
+```
+
+**Ownership.** A run is executed only while its employee's exclusive Web Lock is held (`runtime/coordination.ts` is the interface; `app/agentCoordination.ts` is the browser implementation). One lock per employee keeps "one active run per employee" true across tabs. The holder:
+
+1. syncs its workspace from disk (`workspaceLifecycle.syncFromDisk`: adopt the newer copy only when this tab has nothing unsaved; never adopt data that fails `restoreWorkspace`);
+2. re-reads the run and acts only on what is actually recorded;
+3. releases the lock only after its writes are on disk (`flush`).
+
+Every path that starts, resumes, retries, cancels or closes a run goes through this: `start`, the approval continuation (`observe → reconcile → resume`), `retryAction`, the locked branch of `cancel`, and take-over after a lost tab. The only paths that don't hold the lock are the owner aborting its own call and a cancel _request_ sent to the owner — both just signal the owner, which records the outcome under its lock.
+
+**Continuation and take-over.** After any workspace change (a decision here, or one synced from another tab) each tab tries the lock for decided waiting runs without waiting; if it is busy the tab queues for it, so the decision is acted on as soon as it frees. Runs another tab is executing are watched with a queued lock request: when the owner finishes the watcher re-reads and does nothing; when the owner's tab closed or crashed the browser releases the lock and the watcher closes the run as `failed` / `interrupted` (never re-run). A minute sweep and tab focus call `agentRuntime.recheck()` as a backstop for a resume that was skipped (unsaved changes, failing save).
+
+**Write-ahead.** Before every model call the owner waits until the run as it stands (status `running`, transcript so far) is on disk. A tab that dies during or right after a call therefore always leaves a run another tab can find and close; a model call never leaves no trace.
+
+**Persistence.** Unchanged since Phase 1.2: one workspace record with a storage-owned revision; a stale save is refused. Phase 2.2 adds, inside the autosaver's conflict path only:
+
+- **Run-only rebase.** If this tab's only unsaved changes are run records, the newer copy is loaded and those runs re-applied, then saved again (bounded to 3 attempts). Anything else still goes to the founder's explicit conflict choice (TD-66).
+- **Per-run compare-and-swap.** A run is re-applied only if the copy on disk equals the copy this tab last saw, and the change passes `checkRunUpdate` (lifecycle table, no reopening, append-only steps). A stale writer can never replace newer run state, with or without locks.
+- **"Keep this version" guard.** Refused when the disk copy has agent activity (runs, executions, decisions) this tab lacks.
+
+**Fallback.** Without Web Locks (very old browsers) locks are tab-local: one tab is fully correct; across tabs the revision check and per-run CAS still refuse stale writes, but two tabs could each call the model once for the same decision (the second one's writes are refused). Without `BroadcastChannel`, tabs catch up on focus/visibility and every 4 s while visible, and cancels can't be forwarded.
+
+Details, guarantees and limits: [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).

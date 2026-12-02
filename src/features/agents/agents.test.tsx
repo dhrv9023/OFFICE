@@ -1,0 +1,313 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { commands } from '@/commands';
+import type { CreateGameOptions } from '@/game/createGame';
+import { defaultGrants } from '@/domain/rules/access';
+import { USER_ACTOR, type ModelCall } from '@/domain/types';
+import type { ModelResponse } from '@/runtime/provider';
+import { useUiStore } from '@/stores/uiStore';
+import { getWorkspace } from '@/stores/workspace';
+import { DEPT, EMP } from '@/test/factories';
+import { present, unwrap } from '@/test/harness';
+import { freshWorkspace } from '@/test/render';
+import { OfficePage } from '@/features/office/OfficePage';
+
+/*
+ * The founder's AI screens (Phase 2.1) against the real store and commands. The
+ * model provider is a SCRIPTED TEST DOUBLE swapped in for the app's Gemini
+ * adapter (the runtime, gateway, approvals and persistence are the real ones).
+ */
+
+const script = vi.hoisted(() => ({ steps: [] as (() => unknown)[] }));
+const service = vi.hoisted(() => ({ configured: true, saved: [] as string[] }));
+
+vi.mock('@/app/agentRuntime', async () => {
+  const { gatewayFor, readerFor, runRecorder } = await import('@/commands');
+  const { createAgentRuntime } = await import('@/runtime/runtime');
+  const { createMutableProviderRegistry } = await import('@/runtime/provider');
+  const { getWorkspace: read, subscribeWorkspace } = await import('@/stores/workspace');
+  const providers = createMutableProviderRegistry([
+    {
+      id: 'gemini',
+      label: 'Test double',
+      reportsCost: false,
+      checkReady: () => Promise.resolve({ ok: true }),
+      complete: () => {
+        const next = script.steps.shift();
+        return Promise.resolve(
+          (next
+            ? next()
+            : {
+                text: 'Done.',
+                calls: [],
+                usage: { inputTokens: 1, outputTokens: 1 },
+                stopReason: 'end',
+                raw: null,
+              }) as ModelResponse,
+        );
+      },
+    },
+  ]);
+  const agentRuntime = createAgentRuntime({
+    gatewayFor,
+    readerFor,
+    configFor: (id) => read().agentConfigs[id],
+    providers,
+    runs: runRecorder,
+    onWorkspaceChange: (listener) =>
+      subscribeWorkspace(() => {
+        listener();
+      }),
+    clock: { now: () => new Date().toISOString() },
+    canPersist: () => true,
+  });
+  return {
+    agentRuntime,
+    providers,
+    refreshProviders: () => Promise.resolve(),
+    startAgentServices: () => () => undefined,
+  };
+});
+
+vi.mock('@/services/providerService', () => ({
+  providerService: {
+    status: () =>
+      Promise.resolve({
+        ok: true,
+        value: { configured: service.configured, source: service.configured ? 'file' : null },
+      }),
+    saveCredential: (key: string) => {
+      service.saved.push(key);
+      service.configured = true;
+      return Promise.resolve({ ok: true, value: { configured: true, source: 'file' } });
+    },
+    removeCredential: () =>
+      Promise.resolve({ ok: true, value: { configured: false, source: null } }),
+    testConnection: () => Promise.resolve({ ok: true, value: true }),
+    listModels: () => Promise.resolve({ ok: true, value: [{ id: 'model-a', label: 'Model A' }] }),
+    listProviderModels: () =>
+      Promise.resolve({ ok: true, value: [{ id: 'model-a', label: 'Model A' }] }),
+    testProvider: () => Promise.resolve({ ok: true, value: true }),
+    overview: () =>
+      Promise.resolve({
+        ok: true,
+        value: { gemini: { configured: service.configured, source: null }, connections: [] },
+      }),
+    saveConnection: () => Promise.resolve({ ok: true, value: [] }),
+    removeConnection: () => Promise.resolve({ ok: true, value: [] }),
+  },
+}));
+
+const games: CreateGameOptions[] = [];
+vi.mock('@/game/createGame', () => ({
+  createGame: (options: CreateGameOptions) => {
+    games.push(options);
+    return {
+      setViewModel: vi.fn(),
+      zoomBy: vi.fn(),
+      setVirtualDirection: vi.fn(),
+      setBackdrop: vi.fn(),
+      select: vi.fn(),
+      destroy: vi.fn(),
+    };
+  },
+}));
+
+let callId = 0;
+const respond = (calls: ModelCall[], text = ''): ModelResponse => ({
+  text,
+  calls,
+  usage: { inputTokens: 50, outputTokens: 20 },
+  stopReason: calls.length > 0 ? 'tool_calls' : 'end',
+  raw: null,
+});
+const call = (name: string, args: Record<string, unknown> = {}): ModelCall => ({
+  id: `c${String(++callId)}`,
+  name,
+  args,
+});
+
+beforeEach(async () => {
+  games.length = 0;
+  script.steps.length = 0;
+  service.configured = true;
+  service.saved.length = 0;
+  localStorage.clear();
+  useUiStore.getState().reset();
+  await freshWorkspace();
+});
+
+async function openAlex() {
+  const router = createMemoryRouter([{ path: '/office', element: <OfficePage /> }], {
+    initialEntries: ['/office'],
+  });
+  render(<RouterProvider router={router} />);
+  await waitFor(() => {
+    expect(games.length).toBeGreaterThan(0);
+  });
+  const game = present(games.at(-1));
+  act(() => {
+    game.bus.emit('scene.ready', { sceneKey: 'OfficeScene' });
+    game.bus.emit('interaction.activate', {
+      target: { kind: 'employee', employeeId: EMP.alex },
+      label: 'Alex Morgan',
+      source: 'keyboard',
+    });
+  });
+}
+
+function enableAlex(askFirst = false) {
+  const project = unwrap(commands.createProject(USER_ACTOR, { name: 'Website relaunch' }));
+  unwrap(
+    commands.updateProject(USER_ACTOR, { projectId: project.id, patch: { status: 'active' } }),
+  );
+  unwrap(
+    commands.createTask(USER_ACTOR, {
+      projectId: project.id,
+      departmentId: DEPT.design,
+      title: 'Design homepage',
+      assigneeId: EMP.sarah,
+    }),
+  );
+  unwrap(
+    commands.updateAccessProfile(USER_ACTOR, {
+      employeeId: EMP.alex,
+      status: 'active',
+      grants: defaultGrants({ departmentId: DEPT.management }).map((grant) =>
+        askFirst && grant.permission === 'task.create'
+          ? { ...grant, requiresApproval: true }
+          : grant,
+      ),
+    }),
+  );
+  unwrap(
+    commands.updateAgentConfig(USER_ACTOR, {
+      employeeId: EMP.alex,
+      patch: { provider: 'gemini', model: 'model-a' },
+    }),
+  );
+  return project;
+}
+
+describe('AI employee screens', () => {
+  it('explains plainly why a disabled, unconfigured employee cannot run', async () => {
+    await openAlex();
+    fireEvent.click(screen.getByRole('button', { name: 'Instruct' }));
+    const note = await screen.findByText('Alex Morgan cannot run yet');
+    expect(note.parentElement).toHaveTextContent('AI access is disabled.');
+    expect(note.parentElement).toHaveTextContent('No AI provider and model are configured.');
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+  });
+
+  it('runs an instruction for real: reads, proposes, waits for approval, resumes and reports', async () => {
+    const project = enableAlex(true);
+    script.steps.push(
+      () =>
+        respond([call('list_projects'), call('list_project_tasks', { project_id: project.id })]),
+      () =>
+        respond([
+          call('propose_create_task', {
+            projectId: project.id,
+            departmentId: DEPT.frontend,
+            title: 'Build the homepage from the new design',
+            explanation: 'Design is underway; frontend work is the next concrete step.',
+          }),
+        ]),
+      () => respond([], 'I created the frontend task after your approval.'),
+    );
+    await openAlex();
+    fireEvent.click(screen.getByRole('button', { name: 'Instruct' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'What should Alex Morgan do?' }), {
+      target: { value: 'Review the active project and create the next task.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+
+    const now = await screen.findByRole('article', { name: /Run: Review the active project/ });
+    await within(now).findByText('Waiting for your approval');
+    expect(within(now).getByText('Projects')).toBeInTheDocument();
+    expect(within(now).getByText('A project’s tasks')).toBeInTheDocument();
+    expect(within(now).getByText('Waiting for you')).toBeInTheDocument();
+    expect(Object.values(getWorkspace().tasks)).toHaveLength(1); // nothing created yet
+
+    const approval = present(getWorkspace().approvals.find((item) => item.status === 'pending'));
+    act(() => {
+      unwrap(commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
+    });
+    await waitFor(() => {
+      expect(getWorkspace().runs.at(-1)?.status).toBe('completed');
+    });
+    expect(Object.values(getWorkspace().tasks).map((task) => task.title)).toContain(
+      'Build the homepage from the new design',
+    );
+    const history = await screen.findByRole('article', { name: /Run: Review the active project/ });
+    expect(within(history).getByText('Completed')).toBeInTheDocument();
+    expect(within(history).getByText(/I created the frontend task/)).toBeInTheDocument();
+  });
+
+  it('talks for real: the message is stored, the reply arrives through the gateway', async () => {
+    enableAlex();
+    script.steps.push(
+      () => respond([call('read_messages')]),
+      () => respond([], 'One project is active: Website relaunch.'),
+    );
+    await openAlex();
+    fireEvent.click(screen.getByRole('button', { name: 'Talk' }));
+    const box = await screen.findByRole('textbox', { name: 'Message to Alex Morgan' });
+    await waitFor(() => {
+      expect(box).toBeEnabled();
+    });
+    fireEvent.change(box, { target: { value: 'What is active right now?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const conversation = await screen.findByRole('list', { name: 'Conversation with Alex Morgan' });
+    expect(
+      await within(conversation).findByText('One project is active: Website relaunch.'),
+    ).toBeInTheDocument();
+    expect(getWorkspace().messages.map((message) => message.from)).toEqual(['user', EMP.alex]);
+  });
+
+  it('saves the AI configuration through the founder-only command, with its validation', async () => {
+    unwrap(commands.updateAccessProfile(USER_ACTOR, { employeeId: EMP.alex, status: 'active' }));
+    await openAlex();
+    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
+    const dialog = await screen.findByRole('dialog', { name: 'AI configuration for Alex Morgan' });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Provider' }), {
+      target: { value: 'gemini' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save configuration' }));
+    expect(await within(dialog).findByText('Choose a model for the provider.')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Model' }), {
+      target: { value: 'model-a' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save configuration' }));
+    await waitFor(() => {
+      expect(getWorkspace().agentConfigs[EMP.alex]).toMatchObject({
+        provider: 'gemini',
+        model: 'model-a',
+      });
+    });
+  });
+});
+
+describe('provider settings', () => {
+  it('sends the key once, clears the field, and never shows or stores it', async () => {
+    service.configured = false;
+    const { ProviderSettings } = await import('./ProviderSettings');
+    const router = createMemoryRouter([{ path: '/', element: <ProviderSettings /> }]);
+    render(<RouterProvider router={router} />);
+    const field = await screen.findByLabelText('API key');
+    fireEvent.change(field, { target: { value: 'AIzaSECRET-value-for-test-123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await screen.findByText('Configured');
+    expect(service.saved).toEqual(['AIzaSECRET-value-for-test-123456']);
+    expect(document.body.innerHTML).not.toContain('AIzaSECRET');
+    expect(JSON.stringify(getWorkspace())).not.toContain('AIzaSECRET');
+    const stored = Array.from({ length: localStorage.length }, (_, index) => {
+      const key = localStorage.key(index) ?? '';
+      return `${key}=${localStorage.getItem(key) ?? ''}`;
+    });
+    expect(stored.join(' ')).not.toContain('AIzaSECRET');
+    expect(sessionStorage.length).toBe(0);
+  });
+});

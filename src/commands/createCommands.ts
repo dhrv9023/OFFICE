@@ -1,11 +1,22 @@
 import type { Clock } from '@/domain/clock';
 import type { DomainResult } from '@/domain/errors';
-import type { ApprovalId, EmployeeId, ExecutionId, IdGenerator } from '@/domain/ids';
+import type { ApprovalId, EmployeeId, ExecutionId, IdGenerator, RunId } from '@/domain/ids';
+import { checkRunUpdate, validateRun } from '@/domain/rules/runs';
 import { err, ok } from '@/domain/result';
-import type { Actor, ActionType, Execution, RequestedAction, WorkspaceState } from '@/domain/types';
+import {
+  isTerminalRunStatus,
+  RUN_LIMITS,
+  type Actor,
+  type ActionType,
+  type Execution,
+  type RequestedAction,
+  type Run,
+  type WorkspaceState,
+} from '@/domain/types';
 import {
   approveRequest,
   cancelRequest,
+  expireApprovals,
   rejectRequest,
   requestAction,
   retryExecution,
@@ -134,6 +145,13 @@ export function createCommands({ store, clock, ids, isAvailable }: CommandDepend
     approveRequest: decision('approveRequest', approveRequest),
     rejectRequest: decision('rejectRequest', rejectRequest),
     cancelRequest: decision('cancelRequest', cancelRequest),
+    updateWorkspaceSettings: bind('updateWorkspaceSettings', h.updateWorkspaceSettings),
+    /** Closes approvals nobody decided in time (founder or system). Never applies anything. */
+    expireApprovals: (actor: Actor) =>
+      bind(
+        'expireApprovals',
+        expireApprovals as CommandHandler<undefined, { expired: readonly ApprovalId[] }>,
+      )(actor, undefined),
   } as const;
 
   /**
@@ -200,5 +218,38 @@ export function createCommands({ store, clock, ids, isAvailable }: CommandDepend
   const readerFor = (employeeId: EmployeeId): Reader =>
     createReader(() => store.getState(), employeeId);
 
-  return { commands, executor, gatewayFor, readerFor };
+  /**
+   * The run recorder (Phase 2.1): how the application's agent runtime keeps its
+   * durable run records. Like the executor, it is a validated writer handed only
+   * to the runtime's composition root, never to a model or a gateway. A record
+   * must pass the run rules and a valid lifecycle change, or nothing is written.
+   */
+  const runRecorder = {
+    newId: (): RunId => ids.next('run'),
+    record(run: Run): DomainResult<Run> {
+      if (isAvailable && !isAvailable()) return unavailable();
+      const state = store.getState();
+      const previous = state.runs.find((item) => item.id === run.id);
+      const change = checkRunUpdate(previous, run);
+      if (!change.ok) return change;
+      const valid = validateRun(run, state);
+      if (!valid.ok) return valid;
+      let runs = previous
+        ? state.runs.map((item) => (item.id === run.id ? run : item))
+        : [...state.runs, run];
+      // Keep the newest; drop the oldest finished runs first. Active runs are never dropped.
+      while (runs.length > RUN_LIMITS.kept) {
+        const index = runs.findIndex((item) => isTerminalRunStatus(item.status));
+        if (index === -1) break;
+        runs = runs.filter((_, position) => position !== index);
+      }
+      store.setState({ ...state, runs });
+      return ok(run);
+    },
+    /** Read-only lookups for the runtime (recovery after a reload). */
+    get: (runId: RunId): Run | undefined => store.getState().runs.find((item) => item.id === runId),
+    list: (): readonly Run[] => store.getState().runs,
+  };
+
+  return { commands, executor, gatewayFor, readerFor, runRecorder };
 }

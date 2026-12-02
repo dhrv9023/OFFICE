@@ -1,0 +1,23 @@
+PASS  a model connection (any OpenAI-compatible endpoint) is added and tested from Settings
+PASS  a change saved in tab A appears in tab B without a reload (BroadcastChannel + disk sync)
+PASS  tab A starts a run, which waits for approval
+PASS  tab B cannot start a second run for the same employee
+PASS  approved in tab B, the run resumed exactly once across both tabs (3 model calls in all)
+PASS  the task exists exactly once and both tabs show the completed run
+PASS  two tabs starting the same employee at once: one run, one refusal
+PASS  tab B shows that the run is executing in another tab
+PASS  a cancel from tab B is forwarded to tab A, which stops the run; both show it cancelled
+PASS  tab A crashed mid-call: tab B took over and closed the run as interrupted (no re-run)
+PASS  a crash between the model’s answer and saving it leaves a consistent state: the run is closed, and the action happened at most once (with its record) or not at all
+PASS  write-ahead: the run was on disk before the model call, so the tab that took over found it and closed it as interrupted
+PASS  the answered-but-maybe-unsaved model call was never replayed by the tab that took over
+PASS  after a reload, an approval from the other tab resumes the run exactly once
+PASS  a permission removed in tab B applies to a run in tab A: read refused, proposal denied
+PASS  during the outage tab B sees the visible retry step and cannot start a second run
+PASS  after the outage the run completes once in tab A (2 model requests, one of them refused)
+PASS  a tab opened mid-run does NOT close the live run as interrupted
+PASS  the new tab forwards a cancel to the owner, and every tab shows it cancelled
+PASS  no failed save in the open tab (A)
+PASS  no failed save in the open tab (B)
+PASS  no console errors in the open tabs
+PASS  no horizontal overflow

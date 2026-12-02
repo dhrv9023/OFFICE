@@ -3,6 +3,7 @@ import type { EmployeeId } from '../ids';
 import { err, ok } from '../result';
 import {
   GRANT_SCOPES,
+  isReadPermission,
   PERMISSIONS,
   type AccessProfile,
   type ActionTarget,
@@ -298,6 +299,19 @@ export function requirementsOf(
       return workspace('access.manage');
     case 'updateAgentConfig':
       return workspace('agent.configure');
+    case 'updateWorkspaceSettings':
+      return workspace('settings.manage');
+    case 'expireApprovals':
+      // Housekeeping: the founder's app (or the system on its behalf); never an employee.
+      return ok([
+        {
+          permission: null,
+          target: { ...WORKSPACE, label: 'Expired approval requests' },
+          approval: null,
+          inScope: any,
+          selfService: () => false,
+        },
+      ]);
     case 'sendMessage': {
       const to = field(input, 'to');
       return ok([
@@ -356,6 +370,10 @@ export function authorize(
 ): DomainResult<Authorization> {
   // 1. Identity and standing, before looking at any resource.
   if (actor.kind === 'system') {
+    // The one thing the system does: close approvals nobody decided in time (Phase 2.1).
+    if (type === 'expireApprovals') {
+      return ok({ target: WORKSPACE, permissions: [], approvalReason: null });
+    }
     return err(
       denied(
         type,
@@ -552,6 +570,13 @@ export function validateGrants(grants: unknown): DomainResult<readonly Grant[]> 
         code: 'validation',
         field: 'grants',
         message: 'Each grant must say whether approval is needed.',
+      });
+    }
+    if (requiresApproval && isReadPermission(permission)) {
+      return err({
+        code: 'validation',
+        field: 'grants',
+        message: `"${definition.label}" is a read permission. Reads never wait for approval, so it cannot be marked "ask me first".`,
       });
     }
     if (seen.has(permission)) {

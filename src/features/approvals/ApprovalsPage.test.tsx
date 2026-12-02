@@ -52,7 +52,7 @@ describe('approvals page (Phase 1.8)', () => {
   it('explains the empty state honestly', () => {
     renderApp('/approvals');
     expect(screen.getByText('Nothing to decide')).toBeInTheDocument();
-    expect(screen.getByText(/No AI employee is connected yet/)).toBeInTheDocument();
+    expect(screen.getByText(/nothing happens until you decide/)).toBeInTheDocument();
   });
 
   it('shows a pending request in full and applies it only when approved', () => {
@@ -158,5 +158,24 @@ describe('employee access (Phase 1.8)', () => {
       eventType: 'access.changed',
       actorId: 'user',
     });
+  });
+
+  it('shows every grant the profile holds, and offers "ask me first" only for actions', () => {
+    renderApp('/employees');
+    fireEvent.click(screen.getByRole('button', { name: 'AI access for Ryan Miller' }));
+    const dialog = screen.getByRole('dialog', { name: 'Access for Ryan Miller' });
+    // Phase 2.0 message grants are visible, so the founder can revoke them.
+    const reading = within(dialog).getByRole('checkbox', { name: /Read their messages/ });
+    const sending = within(dialog).getByRole('checkbox', { name: /Send messages to the founder/ });
+    expect(reading).toBeChecked();
+    expect(sending).toBeChecked();
+    // Reads never need approval; the dialog says so instead of offering a toggle.
+    expect(within(dialog).getAllByText('Reading never needs approval').length).toBeGreaterThan(0);
+
+    fireEvent.click(reading);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save access' }));
+    const grants = getWorkspace().accessProfiles[EMP.ryan]?.grants ?? [];
+    expect(grants.some((grant) => grant.permission === 'message.read')).toBe(false);
+    expect(grants.some((grant) => grant.permission === 'message.send')).toBe(true);
   });
 });

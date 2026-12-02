@@ -49,7 +49,7 @@ export function ExecutionLog({ workspace }: { workspace: WorkspaceState }) {
         compact
         icon={ScrollText}
         title="No executions yet"
-        description="Every action an AI employee requests (allowed, denied, failed or sent for approval) is recorded here. No AI employee is connected yet."
+        description="Every action an AI employee requests (allowed, denied, failed or sent for approval) is recorded here."
       />
     );
   }

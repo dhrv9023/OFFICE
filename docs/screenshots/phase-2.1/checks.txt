@@ -1,0 +1,25 @@
+PASS  a saved v5 workspace upgrades to v6: empty run history, default approval expiry
+PASS  the upgrade keeps the v5 record as a backup
+PASS  settings show the provider service running with no key
+PASS  saving clears the field and shows "Configured", never the key
+PASS  "Test connection" reaches the provider through the service with the stored key
+PASS  the configuration is saved through the founder-only command (provider and model only, no key)
+PASS  the employee read the project and its tasks through authorized tools
+PASS  its proposal went to the gateway and waits for the founder; nothing was created
+PASS  the key travels only as the service’s upstream header, never in request bodies
+PASS  the approval request shows its expiry
+PASS  after approval the runtime resumed with the real outcome and the task exists
+PASS  the task was created by the pipeline, attributed to Alex, on the original execution record
+PASS  after a reload the run, its steps and usage are in the Runs history
+PASS  the conversation persists across a reload (founder message, then the employee’s reply through the gateway)
+PASS  a run waiting for approval resumes after a reload once the founder approves
+PASS  a run cut off by a reload is closed as interrupted
+PASS  an expired approval is never applied and its run ends as timed out (approval_expired)
+PASS  with reads and task creation revoked: reads refused, proposal denied, nothing created
+PASS  the model is told only "not available", not what exists
+PASS  without a key, a run fails as "missing credential" before any model call
+PASS  the API key is in no IndexedDB record, backup, local/session storage or page
+PASS  the workspace export contains runs but no key
+PASS  no failed save at the end
+PASS  no console errors
+PASS  no horizontal overflow on any screen

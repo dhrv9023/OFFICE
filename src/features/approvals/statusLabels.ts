@@ -10,6 +10,7 @@ export const APPROVAL_STATUS: Record<
   rejected: { label: 'Rejected', tone: 'danger' },
   cancelled: { label: 'Withdrawn', tone: 'neutral' },
   stale: { label: 'Out of date', tone: 'warning' },
+  expired: { label: 'Expired', tone: 'neutral' },
 };
 
 export const EXECUTION_STATUS: Record<
@@ -22,4 +23,5 @@ export const EXECUTION_STATUS: Record<
   denied: { label: 'Denied', tone: 'danger' },
   rejected: { label: 'Rejected', tone: 'warning' },
   cancelled: { label: 'Withdrawn', tone: 'neutral' },
+  expired: { label: 'Expired', tone: 'neutral' },
 };

@@ -131,11 +131,26 @@ describe('scoped reads', () => {
       'task',
       'dependencies',
       'project',
+      'projects',
+      'projectTasks',
+      'employees',
       'meetings',
       'messages',
     ]);
     // Views carry no persistence metadata.
     expect(Object.keys(tasks[0] ?? {})).not.toContain('updatedAt');
+  });
+
+  it('lists projects, a project’s tasks and colleagues only within scope (Phase 2.1)', () => {
+    const projects = unwrap(ryan().projects());
+    expect(projects.map((project) => project.id)).toEqual([projectId]); // not Billing
+    const tasks = unwrap(ryan().projectTasks(projectId));
+    // Department scope: Ryan (frontend) sees frontend tasks, never the design one.
+    expect(tasks.map((task) => task.title)).toEqual(['Build header']);
+    // Department IDs are given, so proposals can name a real department.
+    expect(tasks[0]?.departmentId).toBe(DEPT.frontend);
+    const colleagues = unwrap(ryan().employees());
+    expect(colleagues.map((employee) => employee.id)).toEqual([EMP.ryan]);
   });
 
   it('reflects permission changes immediately', () => {

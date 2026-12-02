@@ -14,6 +14,7 @@ export const ID_PREFIXES = {
   approval: 'apr',
   execution: 'exe',
   message: 'msg',
+  run: 'run',
   room: 'room',
   desk: 'desk',
 } as const;
@@ -32,6 +33,7 @@ export type MeetingId = Id<'meeting'>;
 export type ApprovalId = Id<'approval'>;
 export type ExecutionId = Id<'execution'>;
 export type MessageId = Id<'message'>;
+export type RunId = Id<'run'>;
 export type RoomId = Id<'room'>;
 export type DeskId = Id<'desk'>;
 

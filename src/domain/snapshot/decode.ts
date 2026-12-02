@@ -20,6 +20,16 @@ import {
 import { ACTIVITY_EVENT_TYPES, type ActivityEvent } from '../types/activity';
 import type { AgentConfig } from '../types/agentConfig';
 import type { Message } from '../types/message';
+import {
+  RUN_ORIGINS,
+  RUN_STATUSES,
+  RUN_STEP_KINDS,
+  RUN_STEP_STATUSES,
+  type ModelMessage,
+  type Run,
+  type RunStep,
+} from '../types/run';
+import type { WorkspaceSettings } from '../types/settings';
 import type { ActorId } from '../types/actor';
 import type { Department } from '../types/department';
 import type { Employee } from '../types/employee';
@@ -280,6 +290,7 @@ const approvalRequest = shape<ApprovalRequest>({
   policyReason: text,
   status: oneOf(APPROVAL_STATUSES),
   createdAt: timestamp,
+  expiresAt: timestamp,
   decidedAt: nullable(timestamp),
   decidedBy: nullable(actorId),
   decisionNote: text,
@@ -330,6 +341,86 @@ const message = shape<Message>({
   createdAt: timestamp,
 });
 
+const count: Decoder<number> = (value, path, issues) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : fail(issues, path, 'must be a whole number, zero or more');
+
+const runStep = shape<RunStep>({
+  at: timestamp,
+  kind: oneOf(RUN_STEP_KINDS),
+  name: text,
+  input: text,
+  outcome: text,
+  status: oneOf(RUN_STEP_STATUSES),
+  executionId: nullable(id('execution')),
+});
+
+/** A transcript entry: checked by role; tool data and provider echoes stay opaque JSON. */
+const transcriptEntry: Decoder<ModelMessage> = (value, path, issues) => {
+  if (!isPlainObject(value)) return fail(issues, path, 'must be an object');
+  if (value.role === 'user' && typeof value.content === 'string') {
+    return { role: 'user', content: value.content };
+  }
+  if (
+    value.role === 'assistant' &&
+    typeof value.content === 'string' &&
+    Array.isArray(value.calls)
+  ) {
+    const calls = (value.calls as unknown[]).every(
+      (call) =>
+        isPlainObject(call) &&
+        typeof call.id === 'string' &&
+        typeof call.name === 'string' &&
+        isPlainObject(call.args),
+    );
+    return calls
+      ? (value as unknown as ModelMessage)
+      : fail(issues, `${path}.calls`, 'must be a list of calls with id, name and args');
+  }
+  if (value.role === 'tool' && Array.isArray(value.results)) {
+    const results = (value.results as unknown[]).every(
+      (result) =>
+        isPlainObject(result) &&
+        typeof result.callId === 'string' &&
+        typeof result.name === 'string',
+    );
+    return results
+      ? (value as unknown as ModelMessage)
+      : fail(issues, `${path}.results`, 'must be a list of tool results');
+  }
+  return fail(issues, path, 'must be a user, assistant or tool turn');
+};
+
+const run = shape<Run>({
+  id: id('run'),
+  employeeId: id('employee'),
+  origin: oneOf(RUN_ORIGINS),
+  instruction: text,
+  messageId: nullable(id('message')),
+  retryOf: nullable(id('execution')),
+  status: oneOf(RUN_STATUSES),
+  providerId: nullable(text),
+  model: text,
+  startedAt: timestamp,
+  updatedAt: timestamp,
+  endedAt: nullable(timestamp),
+  iterations: count,
+  activeMs: count,
+  usage: shape<Run['usage']>({
+    inputTokens: count,
+    outputTokens: count,
+    costUsd: nullable(finite),
+  }),
+  steps: list(runStep),
+  pendingExecutionIds: list(id('execution')),
+  result: text,
+  error: nullable(executionError),
+  transcript: list(transcriptEntry),
+});
+
+const settings = shape<WorkspaceSettings>({ approvalExpiryMinutes: finite });
+
 const workspaceRecords = shape<WorkspaceRecords>({
   departments: list(department),
   employees: list(employee),
@@ -343,6 +434,8 @@ const workspaceRecords = shape<WorkspaceRecords>({
   executions: list(execution),
   agentConfigs: list(agentConfig),
   messages: list(message),
+  runs: list(run),
+  settings,
 });
 
 /**

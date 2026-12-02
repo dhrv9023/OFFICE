@@ -29,6 +29,10 @@ const NEVER_PROPOSED = new Set<string>([
   'rejectRequest',
   'markNotificationRead',
   'markAllNotificationsRead',
+  'updateWorkspaceSettings',
+  'expireApprovals',
+  'cancelRequest',
+  'sendMessage',
 ]);
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,60}$/;

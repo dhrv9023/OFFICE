@@ -22,6 +22,7 @@ import { updateAgentConfig } from './handlers/updateAgentConfig';
 import { updateAccessProfile } from './handlers/updateAccessProfile';
 import { updateProject } from './handlers/updateProject';
 import { updateTask } from './handlers/updateTask';
+import { updateWorkspaceSettings } from './handlers/updateWorkspaceSettings';
 import type { CommandContext, CommandHandler, CommandOutcome } from './types';
 
 /**
@@ -49,6 +50,7 @@ export const ACTION_HANDLERS = {
   updateAccessProfile,
   sendMessage,
   updateAgentConfig,
+  updateWorkspaceSettings,
 } as const;
 
 export type BusinessAction = keyof typeof ACTION_HANDLERS;

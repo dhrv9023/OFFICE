@@ -1,5 +1,5 @@
 import { invalidReference, type DomainResult } from '@/domain/errors';
-import type { EmployeeId, MeetingId, ProjectId, TaskId } from '@/domain/ids';
+import type { DepartmentId, EmployeeId, MeetingId, ProjectId, TaskId } from '@/domain/ids';
 import { err, ok } from '@/domain/result';
 import { authorizeRead } from '@/domain/rules/access';
 import type {
@@ -29,6 +29,8 @@ export interface EmployeeView {
   readonly name: string;
   readonly role: string;
   readonly department: string;
+  /** Use this ID when proposing work for the department. */
+  readonly departmentId: DepartmentId;
   readonly description: string;
   readonly skills: readonly string[];
 }
@@ -48,6 +50,8 @@ export interface TaskView {
   readonly blockedReason: string | null;
   readonly projectId: ProjectId;
   readonly department: string;
+  /** Use this ID when proposing work for the department. */
+  readonly departmentId: DepartmentId;
   readonly assigneeId: EmployeeId | null;
   readonly dependencyIds: readonly TaskId[];
 }
@@ -101,6 +105,7 @@ function employeeView(state: WorkspaceState, employee: Employee): EmployeeView {
     name: employee.name,
     role: employee.role,
     department: state.departments[employee.departmentId]?.name ?? '',
+    departmentId: employee.departmentId,
     description: employee.description,
     skills: [...employee.skills],
   };
@@ -117,8 +122,22 @@ function taskView(state: WorkspaceState, task: Task): TaskView {
     blockedReason: task.blockedReason,
     projectId: task.projectId,
     department: state.departments[task.departmentId]?.name ?? '',
+    departmentId: task.departmentId,
     assigneeId: task.assigneeId,
     dependencyIds: [...task.dependencies],
+  };
+}
+
+function projectView(project: Project): ProjectView {
+  return {
+    id: project.id,
+    name: project.name,
+    description: project.description,
+    status: project.status,
+    priority: project.priority,
+    deadline: project.deadline,
+    objectives: [...project.objectives],
+    requirements: [...project.requirements],
   };
 }
 
@@ -242,16 +261,72 @@ export function createReader(getState: () => WorkspaceState, employeeId: Employe
         if (!project) return err(invalidReference('project', id, 'projectId'));
         const allowed = can(state, 'project.read', project.name, projectScope(state, project));
         if (!allowed.ok) return allowed;
-        return ok({
-          id: project.id,
-          name: project.name,
-          description: project.description,
-          status: project.status,
-          priority: project.priority,
-          deadline: project.deadline,
-          objectives: [...project.objectives],
-          requirements: [...project.requirements],
-        });
+        return ok(projectView(project));
+      }),
+
+    /**
+     * Projects they may read, newest first (Phase 2.1). Needs `project.read`;
+     * scope as for `project(id)`. Anything outside scope is simply not listed.
+     */
+    projects: (): DomainResult<readonly ProjectView[]> =>
+      read((state) => {
+        const allowed = can(state, 'project.read', 'projects', () => true);
+        if (!allowed.ok) return allowed;
+        return ok(
+          Object.values(state.projects)
+            .filter(
+              (project) =>
+                can(state, 'project.read', project.name, projectScope(state, project)).ok,
+            )
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((project) => projectView(project)),
+        );
+      }),
+
+    /**
+     * The tasks of a readable project that they may read (Phase 2.1). Needs
+     * `project.read` on the project and `task.read` on each task listed.
+     */
+    projectTasks: (id: ProjectId): DomainResult<readonly TaskView[]> =>
+      read((state) => {
+        const project = state.projects[id];
+        if (!project) return err(invalidReference('project', id, 'projectId'));
+        const allowed = can(state, 'project.read', project.name, projectScope(state, project));
+        if (!allowed.ok) return allowed;
+        const tasks = can(state, 'task.read', 'tasks', () => true);
+        if (!tasks.ok) return tasks;
+        return ok(
+          Object.values(state.tasks)
+            .filter(
+              (task) =>
+                task.projectId === id && can(state, 'task.read', task.title, taskScope(task)).ok,
+            )
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .map((task) => taskView(state, task)),
+        );
+      }),
+
+    /** Colleagues they may see (Phase 2.1). Needs `employee.read`; scope as for `employee(id)`. */
+    employees: (): DomainResult<readonly EmployeeView[]> =>
+      read((state) => {
+        const allowed = can(state, 'employee.read', 'employees', () => true);
+        if (!allowed.ok) return allowed;
+        return ok(
+          Object.values(state.employees)
+            .filter(
+              (other) =>
+                can(
+                  state,
+                  'employee.read',
+                  other.name,
+                  (scope, me) =>
+                    scope === 'any' ||
+                    (scope === 'department' && other.departmentId === me.departmentId) ||
+                    other.id === me.id,
+                ).ok,
+            )
+            .map((other) => employeeView(state, other)),
+        );
       }),
 
     /** Meetings they are invited to (own) or all (any). Needs `meeting.read`. */

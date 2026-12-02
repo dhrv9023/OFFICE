@@ -86,6 +86,8 @@ describe('export format', () => {
         'messages',
         'notifications',
         'projects',
+        'runs',
+        'settings',
         'tasks',
       ].sort(),
     );

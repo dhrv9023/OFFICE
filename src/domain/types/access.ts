@@ -35,6 +35,9 @@ export const ACTION_TYPES = [
   'approveRequest',
   'rejectRequest',
   'cancelRequest',
+  // Phase 2.1
+  'updateWorkspaceSettings',
+  'expireApprovals',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -109,12 +112,30 @@ export const PERMISSIONS = {
   'access.manage': { label: 'Change who may do what', founderOnly: true, scopes: ['any'] },
   'approval.decide': { label: 'Approve or reject requests', founderOnly: true, scopes: ['any'] },
   'agent.configure': { label: 'Configure AI employees', founderOnly: true, scopes: ['any'] },
+  'settings.manage': { label: 'Change workspace policy', founderOnly: true, scopes: ['any'] },
 } as const satisfies Record<
   string,
   { label: string; founderOnly: boolean; scopes: readonly ('own' | 'department' | 'any')[] }
 >;
 export type Permission = keyof typeof PERMISSIONS;
 export const PERMISSION_NAMES = Object.keys(PERMISSIONS) as Permission[];
+
+/**
+ * Read permissions (Phase 2.0). They gate the scoped read API, which never goes
+ * through the approval policy, so a read grant cannot be marked "ask me first":
+ * the flag would protect nothing and is refused rather than silently ignored.
+ */
+export const READ_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  'employee.read',
+  'task.read',
+  'project.read',
+  'meeting.read',
+  'message.read',
+]);
+
+export function isReadPermission(permission: Permission): boolean {
+  return READ_PERMISSIONS.has(permission);
+}
 
 /**
  * How far a grant reaches:
@@ -157,6 +178,8 @@ export const APPROVAL_STATUSES = [
   'cancelled',
   /** The target changed (or the action became invalid) after the request. */
   'stale',
+  /** Nobody decided before `expiresAt` (Phase 2.1). It can never be applied. */
+  'expired',
 ] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
@@ -191,6 +214,8 @@ export interface ApprovalRequest {
   readonly policyReason: string;
   readonly status: ApprovalStatus;
   readonly createdAt: string;
+  /** After this moment the request can no longer be approved (Phase 2.1). */
+  readonly expiresAt: string;
   readonly decidedAt: string | null;
   /** Who decided: the founder, or the requester when they cancelled. */
   readonly decidedBy: ActorId | null;
@@ -212,6 +237,8 @@ export const EXECUTION_STATUSES = [
   'denied',
   'rejected',
   'cancelled',
+  /** Its approval expired before the founder decided (Phase 2.1). Nothing was applied. */
+  'expired',
 ] as const;
 export type ExecutionStatus = (typeof EXECUTION_STATUSES)[number];
 

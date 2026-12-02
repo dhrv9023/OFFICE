@@ -10,6 +10,7 @@ import type { EmployeeId } from '@/domain/ids';
 import { defaultGrants } from '@/domain/rules/access';
 import {
   ACCESS_STATUSES,
+  isReadPermission,
   PERMISSION_NAMES,
   PERMISSIONS,
   USER_ACTOR,
@@ -47,6 +48,7 @@ const GROUPS: { label: string; prefix: string }[] = [
   { label: 'Tasks', prefix: 'task.' },
   { label: 'People', prefix: 'employee.' },
   { label: 'Meetings', prefix: 'meeting.' },
+  { label: 'Messages', prefix: 'message.' },
 ];
 
 /**
@@ -116,7 +118,7 @@ function AccessForm({ employeeId, onClose }: { employeeId: EmployeeId; onClose: 
       onClose={onClose}
       size="lg"
       title={`Access for ${employee.name}`}
-      description="What this AI employee may do when connected. Only you can change this. No AI is connected yet, so nothing acts on these settings today."
+      description="What this AI employee may do. Only you can change this. Every request they make is checked against these grants and recorded."
       footer={
         <>
           <Button
@@ -251,20 +253,26 @@ function AccessForm({ employeeId, onClose }: { employeeId: EmployeeId; onClose: 
                             {SCOPE_TEXT[scopes[0] ?? 'any']}
                           </span>
                         )}
-                        <label className="flex items-center gap-1.5 text-xs whitespace-nowrap">
-                          <input
-                            type="checkbox"
-                            checked={granted.requiresApproval}
-                            onChange={(event) => {
-                              update(permission, {
-                                ...granted,
-                                requiresApproval: event.target.checked,
-                              });
-                            }}
-                            className="size-3.5 accent-[var(--color-accent)]"
-                          />
-                          Ask me first
-                        </label>
+                        {isReadPermission(permission) ? (
+                          <span className="min-w-0 text-xs text-muted sm:whitespace-nowrap">
+                            Reading never needs approval
+                          </span>
+                        ) : (
+                          <label className="flex items-center gap-1.5 text-xs whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={granted.requiresApproval}
+                              onChange={(event) => {
+                                update(permission, {
+                                  ...granted,
+                                  requiresApproval: event.target.checked,
+                                });
+                              }}
+                              className="size-3.5 accent-[var(--color-accent)]"
+                            />
+                            Ask me first
+                          </label>
+                        )}
                       </div>
                     ) : null}
                   </li>
@@ -275,8 +283,8 @@ function AccessForm({ employeeId, onClose }: { employeeId: EmployeeId; onClose: 
         ))}
 
         <p className="text-xs text-muted">
-          Never grantable: managing access, deciding approvals, your notifications, and workspace
-          import, export and reset. Those stay with you.
+          Never grantable: managing access, deciding approvals, configuring AI employees, your
+          notifications, and workspace import, export and reset. Those stay with you.
         </p>
       </form>
     </Dialog>

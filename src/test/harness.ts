@@ -37,8 +37,12 @@ export interface Harness {
   readonly gatewayFor: ReturnType<typeof createCommands>['gatewayFor'];
   /** Scoped reads for an AI employee (Phase 2.0). */
   readonly readerFor: ReturnType<typeof createCommands>['readerFor'];
+  /** Durable run records (Phase 2.1). */
+  readonly runRecorder: ReturnType<typeof createCommands>['runRecorder'];
   /** Current state (deep-frozen, so handlers that mutate would throw). */
   state(): WorkspaceState;
+  /** Called after every commit (the agent runtime's workspace-change signal). */
+  subscribe(listener: () => void): () => void;
   /** How many times a command committed. */
   commits(): number;
   /** Asserts every workspace invariant holds. */
@@ -46,18 +50,37 @@ export interface Harness {
 }
 
 /** Commands bound to an in-memory store with deterministic IDs and time. */
-export function createHarness(initial: WorkspaceState = createSeedWorkspace()): Harness {
+/** A clock tests can move forward (e.g. past an approval's expiry). */
+export function createManualClock(start = Date.UTC(2026, 1, 1, 9, 0)) {
+  let now = start;
+  return {
+    now: () => {
+      now += 1_000;
+      return new Date(now).toISOString();
+    },
+    advance(ms: number) {
+      now += ms;
+    },
+  };
+}
+
+export function createHarness(
+  initial: WorkspaceState = createSeedWorkspace(),
+  options: { clock?: Clock } = {},
+): Harness {
   let state = deepFreeze(initial);
   let commits = 0;
-  const { commands, executor, gatewayFor, readerFor } = createCommands({
+  const listeners = new Set<() => void>();
+  const { commands, executor, gatewayFor, readerFor, runRecorder } = createCommands({
     store: {
       getState: () => state,
       setState: (next) => {
         state = deepFreeze(next);
         commits += 1;
+        for (const listener of [...listeners]) listener();
       },
     },
-    clock: createTestClock(),
+    clock: options.clock ?? createTestClock(),
     ids: createSequentialIdGenerator(),
   });
 
@@ -66,7 +89,14 @@ export function createHarness(initial: WorkspaceState = createSeedWorkspace()): 
     executor,
     gatewayFor,
     readerFor,
+    runRecorder,
     state: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     commits: () => commits,
     expectConsistent: () => {
       expect(validateWorkspace(state, OFFICE_LAYOUT)).toEqual([]);

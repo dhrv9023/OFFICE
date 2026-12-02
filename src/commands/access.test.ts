@@ -161,6 +161,25 @@ describe('permissions and scope', () => {
     );
   });
 
+  it('refuses "ask me first" on a read permission instead of silently ignoring it', () => {
+    // Phase 2.0: reads never pass the approval policy, so the flag would protect nothing.
+    const error = expectError(
+      h.commands.updateAccessProfile(USER_ACTOR, {
+        employeeId: EMP.ryan,
+        grants: [{ permission: 'task.read', scope: 'own', requiresApproval: true }],
+      }),
+      'validation',
+    );
+    expect(error.message).toContain('read permission');
+    // Sending a message is an action, so it may still ask first.
+    unwrap(
+      h.commands.updateAccessProfile(USER_ACTOR, {
+        employeeId: EMP.ryan,
+        grants: [{ permission: 'message.send', scope: 'own', requiresApproval: true }],
+      }),
+    );
+  });
+
   it('applies permission changes immediately', () => {
     unwrap(h.commands.updateAccessProfile(USER_ACTOR, { employeeId: EMP.ryan, grants: [] }));
     expectError(

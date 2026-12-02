@@ -1,5 +1,5 @@
 import {
-  ArrowLeft,
+  Bot,
   CalendarPlus,
   ListChecks,
   ListPlus,
@@ -8,6 +8,7 @@ import {
   Presentation,
   ShieldCheck,
   Plus,
+  Settings2,
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -23,6 +24,10 @@ import { OFFICE_LAYOUT } from '@/domain/seed';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
 import { isOpenMeeting, isTerminalStatus, type Task, type WorkspaceState } from '@/domain/types';
 import { formatDeadline, TASK_STATUS, WORK_STATUS } from '@/features/common/presentation';
+import { AgentConfigDialog } from '@/features/agents/AgentConfigDialog';
+import { AgentRunPanel } from '@/features/agents/AgentRunPanel';
+import { RUN_STATUS } from '@/features/agents/runPresentation';
+import { TalkPanel } from '@/features/agents/TalkPanel';
 import { AccessDialog } from '@/features/employees/AccessDialog';
 import { RenameEmployeeDialog } from '@/features/employees/RenameEmployeeDialog';
 import { FOCUS_LABEL, focusOf, workloadOf } from '@/features/employees/workforce';
@@ -56,6 +61,7 @@ type Dialog =
   | { kind: 'rename' }
   | { kind: 'access' }
   | { kind: 'meeting' }
+  | { kind: 'agent-config' }
   | null;
 
 /**
@@ -76,7 +82,7 @@ export function EmployeeProfile({
   const navigate = useNavigate();
   const { open } = useTaskLink();
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [talking, setTalking] = useState(false);
+  const [panel, setPanel] = useState<'talk' | 'work' | null>(null);
   const { employee, department, status } = member;
   const close = () => {
     setDialog(null);
@@ -123,17 +129,37 @@ export function EmployeeProfile({
         .reverse(),
     };
   }, [workspace, employee.id, status, team]);
-  if (talking) {
-    return (
-      <TalkPanel
-        member={member}
-        activity={view.activity}
-        onBack={() => {
-          setTalking(false);
-        }}
+  const dialogs = (
+    <>
+      <AccessDialog employeeId={dialog?.kind === 'access' ? employee.id : null} onClose={close} />
+      <AgentConfigDialog
+        employeeId={dialog?.kind === 'agent-config' ? employee.id : null}
+        onClose={close}
       />
+    </>
+  );
+  if (panel) {
+    const Panel = panel === 'talk' ? TalkPanel : AgentRunPanel;
+    return (
+      <>
+        <Panel
+          member={member}
+          onBack={() => {
+            setPanel(null);
+          }}
+          onManageAccess={() => {
+            setDialog({ kind: 'access' });
+          }}
+          onConfigure={() => {
+            setDialog({ kind: 'agent-config' });
+          }}
+        />
+        {dialogs}
+      </>
     );
   }
+  const config = workspace.agentConfigs[employee.id];
+  const latestRun = [...workspace.runs].reverse().find((run) => run.employeeId === employee.id);
 
   const { focus } = view;
   return (
@@ -244,7 +270,7 @@ export function EmployeeProfile({
               icon={MessageSquare}
               className="justify-start"
               onClick={() => {
-                setTalking(true);
+                setPanel('talk');
               }}
             >
               Talk
@@ -260,6 +286,33 @@ export function EmployeeProfile({
               Meet
             </Button>
           </div>
+        </div>
+      </Section>
+
+      <Section title="AI employee">
+        <p className="text-sm text-muted">
+          {config?.provider ? `${config.provider} · ${config.model}` : 'No AI provider configured.'}
+          {latestRun ? <> · Last run: {RUN_STATUS[latestRun.status].label.toLowerCase()}</> : null}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button
+            icon={Bot}
+            className="justify-start"
+            onClick={() => {
+              setPanel('work');
+            }}
+          >
+            Instruct
+          </Button>
+          <Button
+            icon={Settings2}
+            className="justify-start"
+            onClick={() => {
+              setDialog({ kind: 'agent-config' });
+            }}
+          >
+            Configure
+          </Button>
         </div>
       </Section>
 
@@ -376,7 +429,7 @@ export function EmployeeProfile({
       {dialog?.kind === 'reassign' ? (
         <AssignTaskDialog task={dialog.task} open onClose={close} />
       ) : null}
-      <AccessDialog employeeId={dialog?.kind === 'access' ? employee.id : null} onClose={close} />
+      {dialogs}
       <RenameEmployeeDialog
         employeeId={dialog?.kind === 'rename' ? employee.id : null}
         onClose={close}
@@ -411,69 +464,5 @@ function ActivityList({ activity }: { activity: WorkspaceState['activity'] }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-/**
- * The foundation for talking to an employee. Phase 1 has no AI agents, so nobody
- * can reply and nothing is generated: this shows the real record of your work
- * together and says plainly what is coming.
- */
-function TalkPanel({
-  member,
-  activity,
-  onBack,
-}: {
-  member: EmployeeSummary;
-  activity: WorkspaceState['activity'];
-  onBack: () => void;
-}) {
-  const { employee, department } = member;
-  return (
-    <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
-        <IconButton icon={ArrowLeft} label={`Back to ${employee.name}`} onClick={onBack} />
-        <span className="text-sm text-muted">Talk</span>
-      </div>
-      <Section>
-        <div className="flex items-center gap-3">
-          <Avatar avatarId={employee.avatarId} color={department?.color} size="lg" />
-          <div className="min-w-0">
-            <h2 id="inspector-title" className="text-base font-semibold break-words">
-              {employee.name}
-            </h2>
-            <p className="text-sm text-muted">{employee.role}</p>
-          </div>
-        </div>
-      </Section>
-      <Section title="Your work together">
-        <ActivityList activity={activity} />
-      </Section>
-      <Section title="Message">
-        <div
-          role="note"
-          className="rounded-lg border border-dashed border-line bg-surface-raised p-3 text-sm"
-        >
-          <p className="font-medium">Conversations arrive with AI employees</p>
-          <p className="mt-1 text-muted">
-            {employee.name} is not connected to an AI agent yet, so they cannot read or answer
-            messages. Nothing here is simulated. Until then, give them work through tasks and
-            meetings.
-          </p>
-        </div>
-        <label className="mt-3 block">
-          <span className="sr-only">Message to {employee.name} (not available yet)</span>
-          <textarea
-            disabled
-            rows={2}
-            placeholder={`Message ${employee.name}…`}
-            className="w-full cursor-not-allowed resize-none rounded-md border border-line bg-surface-sunken px-3 py-2 text-sm opacity-60"
-          />
-        </label>
-        <Button className="mt-2 w-full" disabled>
-          Send (available with AI employees)
-        </Button>
-      </Section>
-    </>
   );
 }

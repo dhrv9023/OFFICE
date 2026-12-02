@@ -1,39 +1,91 @@
-import { gatewayFor, readerFor } from '@/commands';
+import { commands, gatewayFor, readerFor, runRecorder } from '@/commands';
+import { SYSTEM_ACTOR } from '@/domain/types';
+import { createGeminiProvider } from '@/providers/gemini';
+import { createOpenAiCompatibleProvider } from '@/providers/openaiCompatible';
+import { createMutableProviderRegistry } from '@/runtime/provider';
+import { providerService } from '@/services/providerService';
+import { agentCoordination, startTabSync } from './agentCoordination';
 import { createAgentRuntime } from '@/runtime/runtime';
-import { createProviderRegistry } from '@/runtime/provider';
 import { systemClock } from '@/services/clock';
-import { createSessionCredentialVault } from '@/services/credentials';
 import { getAppStatus } from '@/stores/appStatus';
-import { getWorkspace } from '@/stores/workspace';
+import { getWorkspace, subscribeWorkspace } from '@/stores/workspace';
 
 /*
- * Composition root of the agent runtime (Phase 2.0). The runtime receives only:
+ * Composition root of the agent runtime (Phase 2.1). The runtime receives only:
  * identity-bound gateways and readers, a read-only configuration lookup, the
- * provider registry, a session credential source and a "can we save?" check.
+ * provider registry (Google Gemini, through the local provider service), the run
+ * recorder, a workspace-change signal and a "can we save?" check.
  *
- * No provider is registered in Phase 2.0, so no run can start: preparing fails
- * with "provider not available". Nothing in the interface starts runs yet.
+ * No credential is held in the browser: the Gemini adapter talks to the provider
+ * service, which adds the key.
  */
 
-/** Session-only credentials (memory, never persisted). Empty until a provider exists. */
-export const credentialVault = createSessionCredentialVault();
+/** Gemini, plus one provider per model connection (Phase 2.2), refreshed from the service. */
+export const providers = createMutableProviderRegistry([createGeminiProvider()]);
 
-let counter = 0;
+/** Re-reads the model connections from the provider service. Keeps the list if it is down. */
+export async function refreshProviders(): Promise<void> {
+  const result = await providerService.overview();
+  if (!result.ok) return;
+  providers.replace(
+    result.value.connections.map((connection) =>
+      createOpenAiCompatibleProvider({ connectionId: connection.id, label: connection.label }),
+    ),
+  );
+}
 
 export const agentRuntime = createAgentRuntime({
   gatewayFor,
   readerFor,
   configFor: (employeeId) => getWorkspace().agentConfigs[employeeId],
-  providers: createProviderRegistry([]),
-  credentials: credentialVault,
+  providers,
+  runs: runRecorder,
+  onWorkspaceChange: (listener) =>
+    subscribeWorkspace(() => {
+      listener();
+    }),
   clock: systemClock,
-  newRunId: () => {
-    counter += 1;
-    return `run_${Date.now().toString(36)}_${String(counter)}`;
-  },
   canPersist: () => {
-    const { phase, save } = getAppStatus();
-    return phase.status === 'ready' && phase.storage === 'persistent' && save.state !== 'error';
+    const { phase, operation, save } = getAppStatus();
+    return (
+      phase.status === 'ready' &&
+      operation === null &&
+      phase.storage === 'persistent' &&
+      save.state !== 'error'
+    );
   },
   maxRunDurationMs: 30 * 60_000,
+  coordination: agentCoordination,
 });
+
+const SWEEP_MS = 60_000;
+let started = false;
+
+/**
+ * Once the workspace is ready: close runs a reload interrupted, re-attach runs
+ * waiting for approval, and expire overdue approvals now and every minute.
+ */
+export function startAgentServices(): () => void {
+  if (started) return () => undefined;
+  started = true;
+  const sweep = () => {
+    // `no_change` (nothing expired) and "not ready" are expected; nothing to report.
+    commands.expireApprovals(SYSTEM_ACTOR);
+    // Phase 2.2: a decided run whose resume was skipped is picked up here.
+    agentRuntime.recheck();
+  };
+  const stopSync = startTabSync(() => {
+    agentRuntime.recheck();
+  });
+  sweep();
+  // Connections first, so recovered runs find their provider.
+  void refreshProviders().finally(() => {
+    void agentRuntime.recover();
+  });
+  const timer = setInterval(sweep, SWEEP_MS);
+  return () => {
+    clearInterval(timer);
+    stopSync();
+    started = false;
+  };
+}

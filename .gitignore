@@ -16,3 +16,9 @@ npm-debug.log*
 !.vscode/extensions.json
 .idea
 Thumbs.db
+
+# Provider credentials (Phase 2.1): kept by the provider service outside the repo.
+# Never commit a key, even by accident.
+.project-hq/
+credentials.json
+*.credentials.json

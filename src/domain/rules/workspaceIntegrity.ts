@@ -25,6 +25,9 @@ import {
   validateMeetingStart,
 } from './meetings';
 import { checkProjectState } from './projectTransitions';
+import { validateRun, validateSettings } from './runs';
+import type { Run } from '../types/run';
+import type { WorkspaceSettings } from '../types/settings';
 import {
   validateEmployeeName,
   validateMeetingTitle,
@@ -57,6 +60,9 @@ export interface WorkspaceRecords {
   readonly executions: readonly Execution[];
   readonly agentConfigs: readonly AgentConfig[];
   readonly messages: readonly Message[];
+  /** Phase 2.1 (schema v6). */
+  readonly runs: readonly Run[];
+  readonly settings: WorkspaceSettings;
 }
 
 function indexById<T extends { readonly id: string }>(items: readonly T[]): Record<T['id'], T> {
@@ -88,6 +94,7 @@ export function buildWorkspace(
   collect('approval', records.approvals);
   collect('execution', records.executions);
   collect('message', records.messages);
+  collect('run', records.runs);
   for (const id of findDuplicateIds(
     records.agentConfigs.map((config) => ({ id: config.employeeId })),
   )) {
@@ -117,6 +124,8 @@ export function buildWorkspace(
       records.agentConfigs.map((config) => [config.employeeId, config]),
     ),
     messages: records.messages,
+    runs: records.runs,
+    settings: records.settings,
   };
 
   const errors = validateWorkspace(state, layout);
@@ -357,6 +366,26 @@ export function validateWorkspace(state: WorkspaceState, layout: OfficeLayout): 
     if (!body.ok) errors.push(body.error);
     if (message.from === message.to || (message.from !== 'user' && message.to !== 'user')) {
       errors.push(validationError('message', 'Messages go between the founder and one employee.'));
+    }
+  }
+
+  // Workspace policy and AI runs (Phase 2.1).
+  const settings = validateSettings(state.settings);
+  if (!settings.ok) errors.push(settings.error);
+  for (const run of state.runs) {
+    const valid = validateRun(run, state);
+    if (!valid.ok) errors.push(valid.error);
+    for (const executionId of run.pendingExecutionIds) {
+      if (!state.executions.some((execution) => execution.id === executionId)) {
+        errors.push(invalidReference('execution', executionId, 'run.pendingExecutionIds'));
+      }
+    }
+  }
+  for (const approval of state.approvals) {
+    if (Number.isNaN(Date.parse(approval.expiresAt))) {
+      errors.push(
+        validationError('approval.expiresAt', `Approval ${approval.id} has no valid expiry.`),
+      );
     }
   }
 

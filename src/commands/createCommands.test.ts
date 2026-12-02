@@ -180,6 +180,8 @@ describe('actors', () => {
       commands.cancelRequest(ghost, { approvalId: 'apr_0001' }),
       commands.sendMessage(ghost, { to: 'user', body: 'Hello' }),
       commands.updateAgentConfig(ghost, { employeeId: EMP.sarah, patch: { model: 'x' } }),
+      commands.updateWorkspaceSettings(ghost, { patch: { approvalExpiryMinutes: 60 } }),
+      commands.expireApprovals(ghost),
     ];
 
     expect(results).toHaveLength(Object.keys(commands).length);

@@ -15,7 +15,9 @@ import {
   restoreWorkspace,
   type SnapshotErrorKind,
 } from '@/domain/snapshot/restore';
-import type { OfficeLayout, WorkspaceState } from '@/domain/types';
+import type { OfficeLayout, Run, WorkspaceState } from '@/domain/types';
+import { checkRunUpdate } from '@/domain/rules/runs';
+import { validateWorkspace } from '@/domain/rules/workspaceIntegrity';
 import { createAutosaver } from '@/services/storage/autosave';
 import {
   describeStorageError,
@@ -69,7 +71,20 @@ export interface LifecycleDependencies {
   readonly onWorkspaceReplaced?: () => void;
   /** Overridable for tests; defaults to the app's real migrations. */
   readonly migrations?: MigrationConfig;
+  /** After every successful save (Phase 2.2: other tabs are told the new revision). */
+  readonly onSaved?: (revision: number) => void;
 }
+
+/** What `syncFromDisk` found. */
+export type SyncOutcome =
+  /** This tab already has what is on disk. */
+  | 'current'
+  /** Another tab saved newer data; this tab now shows it. */
+  | 'updated'
+  /** This tab has changes not yet on disk (a save is failing or conflicting). */
+  | 'dirty'
+  /** Not ready, temporary storage, or the saved copy could not be used as is. */
+  | 'unavailable';
 
 /**
  * Operations that load or replace the WHOLE workspace: start-up hydration, import,
@@ -121,6 +136,12 @@ export interface WorkspaceLifecycle {
   keepThisVersion(): Promise<void>;
   /** Resolves when all changes so far have been written. */
   flush(): Promise<void>;
+  /**
+   * Phase 2.2: brings this tab onto the copy on disk when another tab saved newer
+   * data and this tab has nothing unsaved. Never overwrites anything and never
+   * adopts data that fails `restoreWorkspace`.
+   */
+  syncFromDisk(): Promise<SyncOutcome>;
 }
 
 const storageFailure = (error: unknown): LifecycleError => ({
@@ -137,6 +158,67 @@ const notAvailable = (message: string): LifecycleError => ({
 export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): WorkspaceLifecycle {
   const { workspace, app, storage, clock, layout, createSeed, migrations } = dependencies;
 
+  /** The saved copy, validated; null when it cannot be used as is (or is unchanged). */
+  const readDisk = async (): Promise<{ state: WorkspaceState; revision: number | null } | null> => {
+    const stored = await storage.load();
+    const restored = restoreWorkspace(stored, layout, migrations);
+    // A copy that needed migrating was written by another version: never adopt it silently.
+    if (!restored.ok || restored.value.migrated) return null;
+    return { state: restored.value.state, revision: readRevision(stored) };
+  };
+
+  /**
+   * A save was refused because another tab saved first. If the ONLY unsaved
+   * changes in this tab are run records, take the newer copy and re-apply them:
+   * a run is written by one tab at a time (its owner holds the employee's lock),
+   * so this cannot overwrite another tab's work. Anything else is left to the
+   * founder, exactly as before.
+   */
+  const rebaseRuns = async (): Promise<boolean> => {
+    const { baseline } = autosaver.current();
+    const mine = workspace.getState();
+    if (!baseline) return false;
+    const keys = Object.keys(mine) as (keyof WorkspaceState)[];
+    if (!keys.every((key) => key === 'runs' || mine[key] === baseline[key])) return false;
+    let disk: Awaited<ReturnType<typeof readDisk>>;
+    try {
+      disk = await readDisk();
+    } catch {
+      return false;
+    }
+    if (!disk) return false;
+    let runs = [...disk.state.runs];
+    for (const run of mine.runs) {
+      if (baseline.runs.includes(run)) continue; // unchanged here
+      const index = runs.findIndex((item) => item.id === run.id);
+      const theirs = index === -1 ? undefined : runs[index];
+      if (theirs === run) continue;
+      // Compare-and-swap per run: this tab's version may replace the one on disk
+      // only if nobody else changed that run since this tab last saw it. With the
+      // employee's lock that never happens; without Web Locks (or with a bug) it
+      // is refused here, so a stale writer can never overwrite newer run state.
+      const base = baseline.runs.find((item) => item.id === run.id);
+      if (theirs && (!base || !sameRun(base, theirs))) return false;
+      if (theirs && !checkRunUpdate(theirs, run).ok) return false;
+      if (
+        !theirs &&
+        run.status !== 'preparing' &&
+        baseline.runs.some((item) => item.id === run.id)
+      ) {
+        return false; // the run vanished from disk (reset or import elsewhere)
+      }
+      runs = theirs
+        ? runs.map((item, position) => (position === index ? run : item))
+        : [...runs, run];
+    }
+    const merged: WorkspaceState = { ...disk.state, runs };
+    if (validateWorkspace(merged, layout).length > 0) return false;
+    if (workspace.getState() !== mine) return false; // something changed meanwhile
+    autosaver.rebase(disk.state, disk.revision);
+    workspace.setState(merged);
+    return true;
+  };
+
   const autosaver = createAutosaver({
     storage,
     clock,
@@ -145,6 +227,10 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
     onStatus: (save) => {
       app.update({ save });
     },
+    onSaved: (revision) => {
+      dependencies.onSaved?.(revision);
+    },
+    onConflict: rebaseRuns,
   });
 
   let initialization: Promise<void> | null = null;
@@ -422,8 +508,97 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
 
     retrySave: () => autosaver.retry(),
 
-    keepThisVersion: () => autosaver.overwrite(),
+    async keepThisVersion() {
+      // Never take agent history backwards: if another tab recorded runs, executions
+      // or decisions this tab does not have, keeping this version would undo them.
+      try {
+        const disk = await readDisk();
+        const mine = workspace.getState();
+        if (disk && newerAgentHistory(disk.state, mine)) {
+          app.update({
+            save: {
+              state: 'error',
+              kind: 'conflict',
+              message:
+                'Another tab recorded AI employee activity (runs, actions or approval decisions) that this tab does not have. Keeping this version would undo it, so reload this tab instead.',
+            },
+          });
+          return;
+        }
+      } catch {
+        // Unreadable: fall through to the normal overwrite, which keeps a backup first.
+      }
+      await autosaver.overwrite();
+    },
 
     flush: () => autosaver.flush(),
+
+    async syncFromDisk() {
+      const { phase, operation } = app.getState();
+      if (phase.status !== 'ready' || phase.storage !== 'persistent' || operation !== null) {
+        return 'unavailable';
+      }
+      await autosaver.flush();
+      const before = autosaver.current();
+      if (!before.clean) return 'dirty';
+      let disk: Awaited<ReturnType<typeof readDisk>>;
+      try {
+        disk = await readDisk();
+      } catch {
+        return 'unavailable';
+      }
+      if (!disk) return 'unavailable';
+      if (disk.revision === before.revision) return 'current';
+      const now = autosaver.current();
+      if (!now.clean || now.revision !== before.revision) return 'dirty';
+      // Rebase first, so adopting the newer copy is not written straight back.
+      autosaver.rebase(disk.state, disk.revision);
+      workspace.setState(disk.state);
+      app.update({ save: { state: 'saved', at: clock.now() } });
+      return 'updated';
+    },
   };
+}
+
+/** Two copies of one run record hold the same data (copies read from disk are new objects). */
+function sameRun(a: Run, b: Run): boolean {
+  return sameValue(a, b);
+}
+
+/** Structural equality of JSON-like values; key order and `undefined` properties do not matter. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = (value: Record<string, unknown>) =>
+    Object.keys(value).filter((key) => value[key] !== undefined);
+  const leftKeys = keys(left);
+  return (
+    leftKeys.length === keys(right).length &&
+    leftKeys.every((key) => sameValue(left[key], right[key]))
+  );
+}
+
+/** Whether `disk` has agent activity that `mine` lacks (so overwriting would lose it). */
+function newerAgentHistory(disk: WorkspaceState, mine: WorkspaceState): boolean {
+  const ids = (items: readonly { id: string }[]) => new Set(items.map((item) => item.id));
+  const myExecutions = ids(mine.executions);
+  const myRuns = new Map(mine.runs.map((run) => [run.id, run]));
+  const myApprovals = new Map(mine.approvals.map((approval) => [approval.id, approval]));
+  return (
+    disk.executions.some((execution) => !myExecutions.has(execution.id)) ||
+    disk.runs.some((run) => {
+      const own = myRuns.get(run.id);
+      return !own || own.updatedAt < run.updatedAt || own.steps.length < run.steps.length;
+    }) ||
+    disk.approvals.some((approval) => {
+      const own = myApprovals.get(approval.id);
+      return !own || (own.status === 'pending' && approval.status !== 'pending');
+    })
+  );
 }

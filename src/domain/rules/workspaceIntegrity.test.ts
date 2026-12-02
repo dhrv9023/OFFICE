@@ -48,6 +48,8 @@ function records(overrides: Partial<WorkspaceRecords> = {}): WorkspaceRecords {
       defaultAgentConfig(employee, '2026-01-01T00:00:00.000Z'),
     ),
     messages: [],
+    runs: [],
+    settings: { approvalExpiryMinutes: 1440 },
     ...overrides,
   };
 }

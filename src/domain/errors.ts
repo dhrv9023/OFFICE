@@ -26,7 +26,9 @@ export type ConflictReason =
   /** An approval request was already decided, cancelled or made stale. */
   | 'approval_closed'
   /** The same request ID was used for a different action. */
-  | 'idempotency_conflict';
+  | 'idempotency_conflict'
+  /** A run record change that its lifecycle does not allow (Phase 2.1). */
+  | 'run_transition';
 
 /**
  * Every way a business operation can be rejected. `code` discriminates the union;
@@ -102,6 +104,7 @@ const ENTITY_LABELS: Record<EntityKind, string> = {
   employee: 'Employee',
   project: 'Project',
   task: 'Task',
+  run: 'Run',
   activity: 'Activity event',
   notification: 'Notification',
   meeting: 'Meeting',

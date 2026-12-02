@@ -23,8 +23,10 @@ const ROUTES = [
   ['tasks', '/tasks'],
   ['meetings', '/meetings'],
   ['approvals', '/approvals'],
+  ['runs', '/approvals?tab=runs'],
   ['activity', '/activity'],
   ['settings', '/settings'],
+  ['settings-ai', '/settings?tab=ai'],
 ];
 const overflow = [];
 let count = 0;
