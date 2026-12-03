@@ -33,9 +33,9 @@ function chooseFile(contents: string, name = 'export.json') {
 }
 
 /** A valid export of a workspace that contains one project called "Imported". */
-function exportWithProject(): string {
+async function exportWithProject(): Promise<string> {
   unwrap(commands.createProject(USER_ACTOR, { name: 'Imported' }));
-  const file = unwrap(workspaceLifecycle.exportWorkspace()).contents;
+  const file = unwrap(await workspaceLifecycle.exportWorkspace()).contents;
   return file;
 }
 
@@ -78,18 +78,21 @@ describe('settings: tabs', () => {
 });
 
 describe('settings: export', () => {
-  it('downloads the workspace as a dated JSON file', () => {
+  it('downloads the workspace and its run history as a dated JSON file', async () => {
     renderApp('/settings?tab=data');
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 
-    expect(downloadTextFile).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(downloadTextFile).toHaveBeenCalledOnce();
+    });
     const [filename, contents] = vi.mocked(downloadTextFile).mock.calls[0] ?? [];
     expect(filename).toMatch(/^project-hq-workspace-\d{4}-\d{2}-\d{2}\.json$/);
     expect(JSON.parse(contents ?? '') as unknown).toMatchObject({
       format: 'project-hq-workspace',
-      summary: { employees: 5 },
+      summary: { employees: 5, runs: 0 },
+      runs: [],
     });
-    expect(screen.getByText('Workspace exported')).toBeInTheDocument();
+    expect(await screen.findByText('Workspace exported')).toBeInTheDocument();
   });
 });
 
@@ -109,7 +112,7 @@ describe('settings: import', () => {
 
   it('lists the problems found in a damaged file', async () => {
     renderApp('/settings?tab=data');
-    const document = JSON.parse(unwrap(workspaceLifecycle.exportWorkspace()).contents) as {
+    const document = JSON.parse(unwrap(await workspaceLifecycle.exportWorkspace()).contents) as {
       workspace: { employees: { name: unknown }[] };
     };
     const first = document.workspace.employees[0];
@@ -124,7 +127,7 @@ describe('settings: import', () => {
   });
 
   it('asks for confirmation, shows what will change, and does nothing on cancel', async () => {
-    const file = exportWithProject();
+    const file = await exportWithProject();
     await act(() => workspaceLifecycle.resetWorkspace());
     renderApp('/settings?tab=data');
     const before = getWorkspace();
@@ -142,7 +145,7 @@ describe('settings: import', () => {
   });
 
   it('replaces the workspace after confirmation', async () => {
-    const file = exportWithProject();
+    const file = await exportWithProject();
     await act(() => workspaceLifecycle.resetWorkspace());
     renderApp('/settings?tab=data');
 

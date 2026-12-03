@@ -8,6 +8,7 @@ import { agentCoordination, startTabSync } from './agentCoordination';
 import { createAgentRuntime } from '@/runtime/runtime';
 import { systemClock } from '@/services/clock';
 import { getAppStatus } from '@/stores/appStatus';
+import { subscribeRuns } from '@/stores/runs';
 import { getWorkspace, subscribeWorkspace } from '@/stores/workspace';
 
 /*
@@ -40,18 +41,29 @@ export const agentRuntime = createAgentRuntime({
   configFor: (employeeId) => getWorkspace().agentConfigs[employeeId],
   providers,
   runs: runRecorder,
-  onWorkspaceChange: (listener) =>
-    subscribeWorkspace(() => {
+  // Decisions arrive as workspace changes; runs another tab wrote arrive as run
+  // changes (Phase 2.3: their own store). Either can need a resume or a watcher.
+  onWorkspaceChange: (listener) => {
+    const stopWorkspace = subscribeWorkspace(() => {
       listener();
-    }),
+    });
+    const stopRuns = subscribeRuns(listener);
+    return () => {
+      stopWorkspace();
+      stopRuns();
+    };
+  },
   clock: systemClock,
   canPersist: () => {
-    const { phase, operation, save } = getAppStatus();
+    const { phase, operation, save, runSave, runStore } = getAppStatus();
     return (
       phase.status === 'ready' &&
       operation === null &&
       phase.storage === 'persistent' &&
-      save.state !== 'error'
+      save.state !== 'error' &&
+      // Phase 2.3: run history must be readable and writable too.
+      runStore.state === 'ready' &&
+      runSave.state !== 'error'
     );
   },
   maxRunDurationMs: 30 * 60_000,
@@ -89,3 +101,6 @@ export function startAgentServices(): () => void {
     started = false;
   };
 }
+
+/** For screens (Phase 2.4): the registered tool behind a business action type. */
+export { toolForAction } from '@/runtime/tools';

@@ -32,8 +32,12 @@ export interface RunCoordination {
    * function that withdraws the request if it has not been granted yet.
    */
   whenFree(employeeId: string, fn: () => Promise<void>): () => void;
-  /** Brings this tab's workspace up to date with disk. False: do not act on it. */
-  sync(): Promise<boolean>;
+  /**
+   * Brings this tab up to date with disk for one employee: the business
+   * workspace, and that employee's runs from the run store (Phase 2.3). False: do
+   * not act on it.
+   */
+  sync(employeeId: string): Promise<boolean>;
   /** Resolves once this tab's changes are on disk; false if saving failed. */
   persisted(): Promise<boolean>;
   /** Asks the tab executing `runId` to stop it. */
@@ -73,7 +77,10 @@ export function createLocalCoordinationHub() {
   };
 
   function tab(
-    options: { sync?: () => Promise<boolean>; persisted?: () => Promise<boolean> } = {},
+    options: {
+      sync?: (employeeId: string) => Promise<boolean>;
+      persisted?: () => Promise<boolean>;
+    } = {},
   ) {
     tabs += 1;
     const id = `tab${String(tabs)}`;

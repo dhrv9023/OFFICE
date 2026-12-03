@@ -13,6 +13,8 @@ import { DEPT, EMP } from '@/test/factories';
 import { present, unwrap } from '@/test/harness';
 import { freshWorkspace } from '@/test/render';
 import { OfficePage } from '@/features/office/OfficePage';
+import { ApprovalsPage } from '@/features/approvals/ApprovalsPage';
+import { getRuns } from '@/stores/runs';
 
 /*
  * The founder's AI screens (Phase 2.1) against the real store and commands. The
@@ -63,9 +65,11 @@ vi.mock('@/app/agentRuntime', async () => {
     clock: { now: () => new Date().toISOString() },
     canPersist: () => true,
   });
+  const { toolForAction } = await import('@/runtime/tools');
   return {
     agentRuntime,
     providers,
+    toolForAction,
     refreshProviders: () => Promise.resolve(),
     startAgentServices: () => () => undefined,
   };
@@ -208,6 +212,12 @@ describe('AI employee screens', () => {
         respond([call('list_projects'), call('list_project_tasks', { project_id: project.id })]),
       () =>
         respond([
+          // Phase 2.4: an assignment plans before it changes anything.
+          call('submit_plan', {
+            objective: 'Add the next task for the active project.',
+            steps: [{ id: 's1', title: 'Create the next task', tools: ['propose_create_task'] }],
+          }),
+          call('begin_step', { step_id: 's1' }),
           call('propose_create_task', {
             projectId: project.id,
             departmentId: DEPT.frontend,
@@ -228,22 +238,49 @@ describe('AI employee screens', () => {
     await within(now).findByText('Waiting for your approval');
     expect(within(now).getByText('Projects')).toBeInTheDocument();
     expect(within(now).getByText('A project’s tasks')).toBeInTheDocument();
-    expect(within(now).getByText('Waiting for you')).toBeInTheDocument();
+    expect(
+      within(within(now).getByRole('list', { name: 'Steps' })).getByText('Waiting for you'),
+    ).toBeInTheDocument();
+    // Phase 2.4: the plan shows the step waiting for the founder.
+    expect(within(now).getByRole('region', { name: 'Plan' })).toHaveTextContent(
+      'Create the next task',
+    );
     expect(Object.values(getWorkspace().tasks)).toHaveLength(1); // nothing created yet
+
+    // The Approvals page shows where the request came from (Phase 2.4). Rendered
+    // with the run present: a selector returning a fresh object here once made
+    // it re-render forever.
+    const approvals = render(
+      <RouterProvider
+        router={createMemoryRouter([{ path: '/approvals', element: <ApprovalsPage /> }], {
+          initialEntries: ['/approvals'],
+        })}
+      />,
+    );
+    const card = await within(approvals.container).findByText(/step “Create the next task”/);
+    expect(card).toHaveTextContent('Assignment: “Review the active project');
+    expect(within(approvals.container).getByText('Tool: Create a task')).toBeInTheDocument();
+    approvals.unmount();
 
     const approval = present(getWorkspace().approvals.find((item) => item.status === 'pending'));
     act(() => {
       unwrap(commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
     });
     await waitFor(() => {
-      expect(getWorkspace().runs.at(-1)?.status).toBe('completed');
+      expect(getRuns().at(-1)?.status).toBe('completed');
     });
     expect(Object.values(getWorkspace().tasks).map((task) => task.title)).toContain(
       'Build the homepage from the new design',
     );
     const history = await screen.findByRole('article', { name: /Run: Review the active project/ });
-    expect(within(history).getByText('Completed')).toBeInTheDocument();
+    // The plan text in the card also says "Completed"; the run's own badge is first.
+    expect(within(history).getAllByText('Completed')[0]).toBeInTheDocument();
     expect(within(history).getByText(/I created the frontend task/)).toBeInTheDocument();
+    // An approved action counts as confirmed (by its latest recorded outcome).
+    expect(history).toHaveTextContent('1 of 1 confirmed');
+    // Phase 2.4: the deliverable's evidence lists the action and the task it created.
+    const deliverable = within(history).getByRole('region', { name: 'Deliverable' });
+    expect(deliverable).toHaveTextContent('Build the homepage from the new design');
   });
 
   it('talks for real: the message is stored, the reply arrives through the gateway', async () => {
@@ -298,7 +335,8 @@ describe('provider settings', () => {
     render(<RouterProvider router={router} />);
     const field = await screen.findByLabelText('API key');
     fireEvent.change(field, { target: { value: 'AIzaSECRET-value-for-test-123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    // The button appears once the key status has loaded (the field can render first).
+    fireEvent.click(await screen.findByRole('button', { name: 'Save key' }));
     await screen.findByText('Configured');
     expect(service.saved).toEqual(['AIzaSECRET-value-for-test-123456']);
     expect(document.body.innerHTML).not.toContain('AIzaSECRET');

@@ -1,0 +1,17 @@
+PASS  the employee submitted a structured, validated plan (3 steps, dependencies, derived risk)
+PASS  it read real records through registered tools (the projects and their task lists)
+PASS  the change waits for the founder; nothing is created before approval
+PASS  the approval card shows the assignment, plan step, tool, permission and that it changes business data
+PASS  after approval exactly one task exists per project without tasks, through the command layer
+PASS  the plan finished: every step completed
+PASS  the deliverable is completed and evidenced: both actions succeeded and name the created tasks
+PASS  without the permission: the plan and the change are refused, no approval is created, nothing changes
+PASS  a reload mid-plan: the plan survived (real IndexedDB), the run is closed as interrupted with an honest deliverable
+PASS  the model call cut off by the reload was never replayed
+PASS  cancelled from the UI: the run stops, its plan is closed, its deliverable says cancelled, no new calls
+PASS  a Phase 2.3 database (IndexedDB v2, schema 7, runs without plans) upgrades to v3 / schema 8 in place
+PASS  nothing else about those runs changed in the upgrade
+PASS  export → reset → import restores every run with its plan and deliverable exactly
+PASS  no failed save (workspace or runs) at the end
+PASS  no console errors
+PASS  no horizontal overflow

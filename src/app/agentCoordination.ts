@@ -5,7 +5,6 @@ import {
   type RunCoordination,
 } from '@/runtime/coordination';
 import { tabChannel } from '@/services/tabChannel';
-import { getAppStatus } from '@/stores/appStatus';
 
 /*
  * Browser implementation of run coordination (Phase 2.2).
@@ -27,10 +26,13 @@ const PREFIX = 'project-hq:agent:';
 const locks: LockManager | null =
   typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
 
-const sync = async () => ['current', 'updated'].includes(await workspaceLifecycle.syncFromDisk());
+/** The business workspace first (runs refer to it), then this employee's runs (Phase 2.3). */
+const sync = async (employeeId: string) =>
+  ['current', 'updated'].includes(await workspaceLifecycle.syncFromDisk()) &&
+  (await workspaceLifecycle.syncRuns({ employeeId }));
 const persisted = async () => {
   await workspaceLifecycle.flush();
-  return getAppStatus().save.state !== 'error';
+  return workspaceLifecycle.isPersisted();
 };
 
 const isAbort = (error: unknown) =>
@@ -99,20 +101,38 @@ export function startTabSync(afterCatchUp: () => void = () => undefined): () => 
   const catchUp = () => {
     void workspaceLifecycle.syncFromDisk().then(afterCatchUp);
   };
+  // Without BroadcastChannel nothing announces run writes: re-read them all too.
+  const catchUpAll = () => {
+    void workspaceLifecycle
+      .syncFromDisk()
+      .then(() => workspaceLifecycle.syncRuns())
+      .then(afterCatchUp);
+  };
   const stopListening = tabChannel.listen((message) => {
     if (message.type === 'saved') catchUp();
+    // Phase 2.3: runs another tab wrote are read from the run store; after an
+    // import or reset elsewhere, everything is re-read.
+    if (message.type === 'runs') {
+      void workspaceLifecycle.syncRuns({ ids: message.ids }).then(afterCatchUp);
+    }
+    if (message.type === 'replaced') {
+      void workspaceLifecycle
+        .syncFromDisk()
+        .then(() => workspaceLifecycle.syncRuns({ reload: true }))
+        .then(afterCatchUp);
+    }
   });
   const onVisible = () => {
-    if (document.visibilityState === 'visible') catchUp();
+    if (document.visibilityState === 'visible') catchUpAll();
   };
   document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('focus', catchUp);
+  window.addEventListener('focus', catchUpAll);
   // Without BroadcastChannel, also look now and then while visible.
   const timer = tabChannel.available ? null : setInterval(onVisible, 4_000);
   return () => {
     stopListening();
     document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('focus', catchUp);
+    window.removeEventListener('focus', catchUpAll);
     if (timer) clearInterval(timer);
   };
 }

@@ -1,4 +1,5 @@
 import type { WorkspaceRecords } from '../rules/workspaceIntegrity';
+import type { Run } from '../types/run';
 import type { WorkspaceState } from '../types/workspace';
 
 /**
@@ -15,8 +16,12 @@ export const SNAPSHOT_FORMAT = 'project-hq-workspace';
  * Version of the data SHAPE inside a snapshot. Bump it whenever a domain type
  * changes in a way old data does not satisfy, and add a migration (migrations.ts).
  */
-export const SNAPSHOT_SCHEMA_VERSION = 6;
+export const SNAPSHOT_SCHEMA_VERSION = 8;
 
+/**
+ * The saved workspace RECORD (schema v7+): business data only. Agent runs are in
+ * their own store (Phase 2.3) and travel beside the workspace in exports.
+ */
 export interface WorkspaceSnapshot {
   readonly format: typeof SNAPSHOT_FORMAT;
   readonly schemaVersion: number;
@@ -32,9 +37,15 @@ export interface WorkspaceSummary {
   readonly meetings: number;
   readonly activityEvents: number;
   readonly notifications: number;
+  /** Agent runs (Phase 2.3: stored separately, always exported with the workspace). */
+  readonly runs: number;
 }
 
-/** An export file: a snapshot plus human-oriented metadata. */
+/**
+ * An export file: the workspace plus human-oriented metadata and, since schema v7,
+ * the agent run history (from its own store). `runs` is required in a v7 file: a
+ * file without it would silently lose history on import, so it is refused.
+ */
 export interface WorkspaceExport {
   readonly format: typeof SNAPSHOT_FORMAT;
   readonly schemaVersion: number;
@@ -42,6 +53,7 @@ export interface WorkspaceExport {
   readonly generator: string;
   readonly summary: WorkspaceSummary;
   readonly workspace: WorkspaceRecords;
+  readonly runs: readonly Run[];
 }
 
 export function toRecords(state: WorkspaceState): WorkspaceRecords {
@@ -59,12 +71,11 @@ export function toRecords(state: WorkspaceState): WorkspaceRecords {
     // Configurations hold no credentials (there is no field for them); exported as is.
     agentConfigs: Object.values(state.agentConfigs),
     messages: state.messages,
-    runs: state.runs,
     settings: state.settings,
   };
 }
 
-export function summarize(state: WorkspaceState): WorkspaceSummary {
+export function summarize(state: WorkspaceState, runs: readonly Run[]): WorkspaceSummary {
   return {
     departments: Object.keys(state.departments).length,
     employees: Object.keys(state.employees).length,
@@ -73,6 +84,7 @@ export function summarize(state: WorkspaceState): WorkspaceSummary {
     meetings: Object.keys(state.meetings).length,
     activityEvents: state.activity.length,
     notifications: state.notifications.length,
+    runs: runs.length,
   };
 }
 
@@ -85,14 +97,19 @@ export function createSnapshot(state: WorkspaceState, savedAt: string): Workspac
   };
 }
 
-export function createExport(state: WorkspaceState, exportedAt: string): WorkspaceExport {
+export function createExport(
+  state: WorkspaceState,
+  runs: readonly Run[],
+  exportedAt: string,
+): WorkspaceExport {
   return {
     format: SNAPSHOT_FORMAT,
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     exportedAt,
     generator: 'Project HQ',
-    summary: summarize(state),
+    summary: summarize(state, runs),
     workspace: toRecords(state),
+    runs,
   };
 }
 

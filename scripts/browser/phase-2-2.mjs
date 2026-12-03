@@ -99,6 +99,7 @@ const inApp = (tab, body) =>
     const { commands } = await import('/src/commands/index.ts');
     const { USER_ACTOR: me } = await import('/src/domain/types/actor.ts');
     const { getWorkspace } = await import('/src/stores/workspace.ts');
+    const { getRuns } = await import('/src/stores/runs.ts');
     const { defaultGrants } = await import('/src/domain/rules/access.ts');
     const { agentRuntime } = await import('/src/app/agentRuntime.ts');
     const ok = (r) => { if (!r.ok) throw new Error(r.error.message); return r.value; };
@@ -111,7 +112,7 @@ const until = async (tab, expression, timeout = 15000) => {
   for (;;) {
     const value = await tab.page
       .evaluate(
-        `(async () => { const { getWorkspace } = await import('/src/stores/workspace.ts'); const w = getWorkspace(); return Boolean(${expression}); })()`,
+        `(async () => { const { getWorkspace } = await import('/src/stores/workspace.ts'); const { getRuns } = await import('/src/stores/runs.ts'); const w = { ...getWorkspace(), runs: getRuns() }; return Boolean(${expression}); })()`,
       )
       .catch(() => false);
     if (value) return;
@@ -125,6 +126,14 @@ const shoot = async (tab, name) => {
   console.log(`  shot ${name}${result.overflow ? '  !! overflow' : ''}`);
 };
 const chatsSince = (mark) => chats.length - mark;
+/** Phase 2.4: an assignment plans (one step listing `tool`) and begins it before changing anything. */
+const planCalls = (tool) => [
+  [
+    'submit_plan',
+    { objective: 'Do the assignment.', steps: [{ id: 's1', title: 'Do it', tools: [tool] }] },
+  ],
+  ['begin_step', { step_id: 's1' }],
+];
 
 // The initial blank target is closed; we work with our own tabs.
 const first = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
@@ -182,6 +191,7 @@ let mark = chats.length;
 queue.push(
   reply('', [['list_projects', {}]]),
   reply('', [
+    ...planCalls('propose_create_task'),
     [
       'propose_create_task',
       {
@@ -277,7 +287,7 @@ check('tab B shows that the run is executing in another tab', true);
 await shoot(B, 'run-in-another-tab-1280');
 const forwarded = await inApp(
   B,
-  `const r = await agentRuntime.cancel(getWorkspace().runs.at(-1).id); return r.ok && r.forwarded === true;`,
+  `const r = await agentRuntime.cancel(getRuns().at(-1).id); return r.ok && r.forwarded === true;`,
 );
 await until(A, `w.runs.at(-1)?.status === 'cancelled'`);
 await until(B, `w.runs.at(-1)?.status === 'cancelled'`);
@@ -309,15 +319,18 @@ check(
 // ── 7. The owner crashes right after the model answered (response maybe unsaved) ─
 A = await openTab('/');
 mark = chats.length;
-const tasksBefore = await ws(
+// Phase 2.4: creating a task always waits for the founder now, so the change at
+// stake is a task edit, which applies at once (not under the approval floor).
+const crashTask = await ws(
   B,
-  `Object.values(w.tasks).filter(t => t.title === 'Crash-window task').length`,
+  `Object.values(w.tasks).find(t => t.title === 'Design the new homepage').id`,
 );
 queue.push(
   reply('', [
+    ...planCalls('propose_update_task'),
     [
-      'propose_create_task',
-      { projectId, departmentId: 'dept_qa', title: 'Crash-window task', explanation: 'Testing.' },
+      'propose_update_task',
+      { taskId: crashTask, description: 'Crash-window edit', explanation: 'Testing.' },
     ],
   ]),
 );
@@ -368,15 +381,15 @@ const window = await ws(
   `({
   status: w.runs.at(-1).status,
   code: w.runs.at(-1).error?.code ?? null,
-  tasks: Object.values(w.tasks).filter(t => t.title === 'Crash-window task').length,
-  executions: w.executions.filter(e => e.action.type === 'createTask' && e.action.input.title === 'Crash-window task').length,
+  edited: Object.values(w.tasks).filter(t => t.description === 'Crash-window edit').length,
+  executions: w.executions.filter(e => e.action.type === 'updateTask' && e.status === 'succeeded' && e.action.input.patch?.description === 'Crash-window edit').length,
 })`,
 );
 console.log('  crash window outcome:', JSON.stringify(window));
 check(
   'a crash between the model’s answer and saving it leaves a consistent state: the run is closed, and the action happened at most once (with its record) or not at all',
-  window.tasks - tasksBefore <= 1 &&
-    window.tasks - tasksBefore === window.executions &&
+  window.edited <= 1 &&
+    window.edited === window.executions &&
     (window.status === 'failed' || window.status === 'completed'),
 );
 check(
@@ -399,6 +412,7 @@ await sleep(800);
 mark = chats.length;
 queue.push(
   reply('', [
+    ...planCalls('propose_create_task'),
     [
       'propose_create_task',
       {
@@ -448,8 +462,9 @@ const restricted = await inApp(
   `const r = await agentRuntime.start('emp_alex_morgan', 'Try anyway.'); return r.ok ? r.run.steps.map(s => s.status) : r.error.code;`,
 );
 check(
-  'a permission removed in tab B applies to a run in tab A: read refused, proposal denied',
-  JSON.stringify(restricted) === JSON.stringify(['refused', 'denied']) && chatsSince(mark) === 2,
+  // Phase 2.4: the change is refused before the pipeline (no plan step for it).
+  'a permission removed in tab B applies to a run in tab A: read refused, proposal refused',
+  JSON.stringify(restricted) === JSON.stringify(['refused', 'refused']) && chatsSince(mark) === 2,
 );
 
 // ── 11. The model endpoint goes down briefly while tab A executes (scenario 9) ─
@@ -515,7 +530,7 @@ await C.page.waitFor(`document.body.innerText.includes('In another tab')`);
 await shoot(C, 'run-in-another-tab-1280-light');
 const cancelFromC = await inApp(
   C,
-  `const r = await agentRuntime.cancel(getWorkspace().runs.at(-1).id); return r.ok && r.forwarded === true;`,
+  `const r = await agentRuntime.cancel(getRuns().at(-1).id); return r.ok && r.forwarded === true;`,
 );
 await until(C, `w.runs.at(-1)?.status === 'cancelled'`);
 check(

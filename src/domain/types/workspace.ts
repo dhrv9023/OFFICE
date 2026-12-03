@@ -3,7 +3,6 @@ import type { ActivityEvent } from './activity';
 import type { AccessProfile, ApprovalRequest, Execution } from './access';
 import type { AgentConfig } from './agentConfig';
 import type { Message } from './message';
-import type { Run } from './run';
 import type { WorkspaceSettings } from './settings';
 import type { Department } from './department';
 import type { Employee } from './employee';
@@ -20,6 +19,9 @@ export type EntityMap<K extends string, V> = Readonly<Record<K, V>>;
  *
  * Derived values (employee work status, project progress, unread counts) are NOT
  * stored here — they are computed by pure functions in `rules/`.
+ *
+ * AI employee runs are NOT part of it either (Phase 2.3): they are an operational
+ * record with their own store and per-run versions; see `Run` and `RunHistory`.
  */
 export interface WorkspaceState {
   readonly departments: EntityMap<DepartmentId, Department>;
@@ -42,8 +44,6 @@ export interface WorkspaceState {
   readonly agentConfigs: EntityMap<EmployeeId, AgentConfig>;
   /** Founder ↔ employee messages, oldest first (Phase 2.0). */
   readonly messages: readonly Message[];
-  /** AI employee runs, oldest first (Phase 2.1). No credentials. */
-  readonly runs: readonly Run[];
   /** Workspace-wide policy set by the founder (Phase 2.1). */
   readonly settings: WorkspaceSettings;
 }

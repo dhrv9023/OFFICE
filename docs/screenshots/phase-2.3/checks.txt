@@ -1,0 +1,21 @@
+PASS  a realistic history exists: completed, failed action, retry, interrupted, waiting
+PASS  the database now looks exactly as Phase 2.2 left it (IDB v1, no run store, v6 record with 5 runs)
+PASS  IndexedDB upgraded (v1 → current) with a run store indexed by employee, status and start time
+PASS  all 5 runs moved intact (IDs, employees, statuses, steps, transcripts, usage, timestamps)
+PASS  the workspace record is at the current schema (v7 or later) with no runs inside
+PASS  the Phase 2.2 record was kept as a pre-migration backup, runs included
+PASS  the migrated waiting run resumed exactly once after approval and completed
+PASS  while a run wrote many updates in tab A, tab B saved 4 edits with no conflict in either tab
+PASS  only the 4 business edits moved the workspace revision; the run advanced its own version
+PASS  tab B shows the run tab A just finished (signal + read from the run store)
+PASS  two tabs ran two employees at the same moment: both completed, both stored, no conflict
+PASS  after a real crash the run is closed as interrupted; every action it submitted is listed on it, at most once
+PASS  the model call was never replayed after the crash
+PASS  the export holds the workspace and every run (consistent read of both stores)
+PASS  reset empties the run store
+PASS  an import with a malformed run is refused before anything changes, naming the bad field
+PASS  importing the export restores both stores exactly
+PASS  Settings → Storage reports the run store from disk
+PASS  no failed save (workspace or runs) at the end
+PASS  no console errors
+PASS  no horizontal overflow

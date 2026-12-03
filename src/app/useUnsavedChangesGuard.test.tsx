@@ -13,7 +13,13 @@ const leave = () => {
 let current: AppState;
 const read = () => current;
 const set = (save: AppState['save'], storage: 'persistent' | 'memory' = 'persistent') => {
-  current = { phase: { status: 'ready', storage }, operation: null, save };
+  current = {
+    phase: { status: 'ready', storage },
+    operation: null,
+    save,
+    runSave: { state: 'saved', at: '2026-02-01T10:00:00.000Z' },
+    runStore: { state: 'ready', unreadable: [] },
+  };
 };
 
 describe('leaving with unsaved changes (Phase 1.7)', () => {

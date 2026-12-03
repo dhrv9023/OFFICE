@@ -176,7 +176,12 @@ export function requirementsOf(
         Object.keys(patch).some((key) => key !== 'status');
       const requirements: Requirement[] = [];
       if (changesDetails || !changesStatus) {
-        requirements.push({ permission: 'project.edit', target, approval: null, inScope: any });
+        requirements.push({
+          permission: 'project.edit',
+          target,
+          approval: AGENT_APPROVAL_FLOOR.updateProject,
+          inScope: any,
+        });
       }
       if (changesStatus) {
         requirements.push({
@@ -210,7 +215,7 @@ export function requirementsOf(
         {
           permission: 'task.create',
           target: { ...WORKSPACE, type: 'task', label: text(field(input, 'title')) ?? 'New task' },
-          approval: null,
+          approval: AGENT_APPROVAL_FLOOR.createTask,
           inScope: (scope, employee) =>
             scope === 'any' ||
             (scope === 'department' && departmentId === employee.departmentId) ||
@@ -220,8 +225,13 @@ export function requirementsOf(
     }
     case 'updateTask':
       return taskScoped('task.edit');
-    case 'changeTaskStatus':
-      return taskScoped('task.change_status');
+    case 'changeTaskStatus': {
+      const status = text(field(input, 'status'));
+      return taskScoped(
+        'task.change_status',
+        status === 'done' || status === 'cancelled' ? AGENT_APPROVAL_FLOOR.closeTask : null,
+      );
+    }
     case 'deleteTask':
       return taskScoped('task.delete', 'Deleting a task always needs the founder.');
     case 'assignTask': {
@@ -234,7 +244,7 @@ export function requirementsOf(
         {
           permission: 'task.assign',
           target,
-          approval: null,
+          approval: AGENT_APPROVAL_FLOOR.assignTask,
           // Moving work away from someone else always needs the founder.
           approvalFor: (employee) =>
             owner && owner.id !== employee.id && to !== owner.id
@@ -362,6 +372,19 @@ function denied(permission: string, message: string): DomainError {
  * resource; founder-only permissions can never be granted. The system actor
  * performs no business actions.
  */
+/**
+ * Phase 2.4 approval floor (TD-95): changes with business impact that an AI
+ * employee can never make without the founder, whatever its access settings say.
+ * Applies to agents only (the founder acts directly). Missing permissions still
+ * refuse first: approval never grants what a profile lacks.
+ */
+export const AGENT_APPROVAL_FLOOR = {
+  createTask: 'Creating a task always needs the founder.',
+  assignTask: 'Assigning or reassigning work always needs the founder.',
+  updateProject: 'Changing a project always needs the founder.',
+  closeTask: 'Marking a task done or cancelled always needs the founder.',
+} as const;
+
 export function authorize(
   state: WorkspaceState,
   actor: Actor,
@@ -449,9 +472,10 @@ export function authorize(
         ),
       );
     }
+    // The most specific reason first (e.g. "belongs to Sarah"), then the rule's own.
     approvalReason ??=
-      requirement.approval ??
       requirement.approvalFor?.(employee) ??
+      requirement.approval ??
       (covering.requiresApproval
         ? `${employee.name}'s access requires the founder's approval for this.`
         : null);

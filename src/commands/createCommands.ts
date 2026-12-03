@@ -1,7 +1,7 @@
 import type { Clock } from '@/domain/clock';
 import type { DomainResult } from '@/domain/errors';
 import type { ApprovalId, EmployeeId, ExecutionId, IdGenerator, RunId } from '@/domain/ids';
-import { checkRunUpdate, validateRun } from '@/domain/rules/runs';
+import { checkRunUpdate, validateRunInWorkspace } from '@/domain/rules/runs';
 import { err, ok } from '@/domain/result';
 import {
   isTerminalRunStatus,
@@ -36,8 +36,30 @@ export interface WorkspaceStorePort {
   setState(next: WorkspaceState): void;
 }
 
+/**
+ * This tab's run records (Phase 2.3: their own store, not part of the workspace).
+ * Lets tests run against plain memory.
+ */
+export interface RunCachePort {
+  getState(): readonly Run[];
+  setState(next: readonly Run[]): void;
+}
+
+/** A run cache in plain memory (tests, and anything without a separate run store). */
+export function createRunCache(initial: readonly Run[] = []): RunCachePort {
+  let runs = initial;
+  return {
+    getState: () => runs,
+    setState: (next) => {
+      runs = next;
+    },
+  };
+}
+
 export interface CommandDependencies {
   readonly store: WorkspaceStorePort;
+  /** Agent runs (Phase 2.3). Defaults to a cache in plain memory. */
+  readonly runs?: RunCachePort;
   readonly clock: Clock;
   readonly ids: IdGenerator;
   /**
@@ -69,6 +91,17 @@ export interface AgentGateway {
   statusOf(executionId: ExecutionId): Pick<Execution, 'status' | 'error'> | null;
   /** The approval request behind one of this employee's own executions, if any. */
   approvalFor(executionId: ExecutionId): ApprovalId | null;
+  /**
+   * This employee's own executions whose request ID starts with `prefix`, oldest
+   * first (Phase 2.3: recovery lists actions a run submitted after its last saved
+   * step). Read-only; never anyone else's.
+   */
+  recordedFor(
+    prefix: string,
+  ): readonly Pick<
+    Execution,
+    'id' | 'action' | 'summary' | 'status' | 'error' | 'target' | 'result' | 'requestId'
+  >[];
 }
 
 /**
@@ -77,7 +110,13 @@ export interface AgentGateway {
  * commits the complete next state in a single `setState`. A refused or rejected
  * command leaves the store untouched.
  */
-export function createCommands({ store, clock, ids, isAvailable }: CommandDependencies) {
+export function createCommands({
+  store,
+  clock,
+  ids,
+  isAvailable,
+  runs: runCache = createRunCache(),
+}: CommandDependencies) {
   const unavailable = () =>
     err({
       code: 'workspace_unavailable' as const,
@@ -209,6 +248,22 @@ export function createCommands({ store, clock, ids, isAvailable }: CommandDepend
           .executions.find((item) => item.id === executionId && item.actorId === employeeId);
         return execution?.approvalId ?? null;
       },
+      recordedFor: (prefix: string) =>
+        store
+          .getState()
+          .executions.filter(
+            (item) => item.actorId === employeeId && item.requestId.startsWith(prefix),
+          )
+          .map(({ id, action, summary, status, error, target, result, requestId }) => ({
+            id,
+            action,
+            summary,
+            status,
+            error,
+            target,
+            result,
+            requestId,
+          })),
     });
 
   /**
@@ -228,27 +283,29 @@ export function createCommands({ store, clock, ids, isAvailable }: CommandDepend
     newId: (): RunId => ids.next('run'),
     record(run: Run): DomainResult<Run> {
       if (isAvailable && !isAvailable()) return unavailable();
-      const state = store.getState();
-      const previous = state.runs.find((item) => item.id === run.id);
+      const current = runCache.getState();
+      const previous = current.find((item) => item.id === run.id);
       const change = checkRunUpdate(previous, run);
       if (!change.ok) return change;
-      const valid = validateRun(run, state);
+      // Checked against the business workspace: the employee exists and every
+      // pending action is in the execution history (Phase 2.3: separate stores).
+      const valid = validateRunInWorkspace(run, store.getState());
       if (!valid.ok) return valid;
       let runs = previous
-        ? state.runs.map((item) => (item.id === run.id ? run : item))
-        : [...state.runs, run];
+        ? current.map((item) => (item.id === run.id ? run : item))
+        : [...current, run];
       // Keep the newest; drop the oldest finished runs first. Active runs are never dropped.
       while (runs.length > RUN_LIMITS.kept) {
         const index = runs.findIndex((item) => isTerminalRunStatus(item.status));
         if (index === -1) break;
         runs = runs.filter((_, position) => position !== index);
       }
-      store.setState({ ...state, runs });
+      runCache.setState(runs);
       return ok(run);
     },
     /** Read-only lookups for the runtime (recovery after a reload). */
-    get: (runId: RunId): Run | undefined => store.getState().runs.find((item) => item.id === runId),
-    list: (): readonly Run[] => store.getState().runs,
+    get: (runId: RunId): Run | undefined => runCache.getState().find((item) => item.id === runId),
+    list: (): readonly Run[] => runCache.getState(),
   };
 
   return { commands, executor, gatewayFor, readerFor, runRecorder };

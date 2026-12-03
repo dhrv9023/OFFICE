@@ -98,17 +98,28 @@ describe('actors', () => {
         'permission_denied',
       ).message,
     ).toContain('System processes do not perform business actions');
+    const task = unwrap(
+      h.commands.createTask(USER_ACTOR, {
+        projectId: project.id,
+        departmentId: DEPT.management,
+        title: 'Plan',
+      }),
+    );
+    // A task edit (not under the Phase 2.4 approval floor) applies directly.
     unwrap(
-      h.commands.updateProject(
+      h.commands.updateTask(
         { kind: 'agent', employeeId: EMP.alex },
-        {
-          projectId: project.id,
-          patch: { description: 'Edited by the PM' },
-        },
+        { taskId: task.id, patch: { description: 'Edited by the PM' } },
       ),
     );
 
-    expect(h.state().activity.map((event) => event.actorId)).toEqual(['user', 'user', EMP.alex]);
+    // Enabling Alex, the project and the task were the founder's; the edit is Alex's.
+    expect(h.state().activity.map((event) => event.actorId)).toEqual([
+      'user',
+      'user',
+      'user',
+      EMP.alex,
+    ]);
   });
 
   it('lets an enabled agent use the same commands, under the same rules', () => {
@@ -124,12 +135,24 @@ describe('actors', () => {
       }),
     );
 
-    // The agent cannot skip review any more than the user can.
+    // The agent cannot skip review any more than the user can. (Marking done
+    // directly needs the founder since Phase 2.4; asked through the gateway, the
+    // request's dry run fails on the same review rule.)
     unwrap(h.commands.changeTaskStatus(SARAH_AGENT, { taskId: task.id, status: 'in_progress' }));
     expectError(
       h.commands.changeTaskStatus(SARAH_AGENT, { taskId: task.id, status: 'done' }),
-      'invalid_transition',
+      'approval_required',
     );
+    const skipped = unwrap(
+      h
+        .gatewayFor(EMP.sarah)
+        .request(
+          { type: 'changeTaskStatus', input: { taskId: task.id, status: 'done' } },
+          { requestId: 'skip-review' },
+        ),
+    );
+    expect(skipped.execution.status).toBe('failed');
+    expect(h.state().tasks[task.id]?.status).toBe('in_progress');
     expect(h.state().activity.at(-1)).toMatchObject({
       actorId: EMP.sarah,
       eventType: 'task.status_changed',

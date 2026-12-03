@@ -10,6 +10,7 @@ import { getWorkspace } from '@/stores/workspace';
 import { DEPT } from '@/test/factories';
 import { createTestClock } from '@/test/harness';
 import { freshWorkspace, renderApp } from '@/test/render';
+import { createRunCache } from '@/commands/createCommands';
 
 beforeEach(async () => {
   await freshWorkspace();
@@ -135,6 +136,8 @@ describe('operating the company through the UI', () => {
           phase: { status: 'initializing' },
           operation: null,
           save: { state: 'idle' },
+          runSave: { state: 'idle' },
+          runStore: { state: 'loading' },
         }),
         update: () => undefined,
       },
@@ -143,6 +146,8 @@ describe('operating the company through the UI', () => {
       layout: OFFICE_LAYOUT,
       createSeed: createSeedWorkspace,
       subscribe: () => () => undefined,
+      runs: createRunCache(),
+      subscribeRuns: () => () => undefined,
     });
     await lifecycle.initialize();
     expect(reloaded).toEqual(before);

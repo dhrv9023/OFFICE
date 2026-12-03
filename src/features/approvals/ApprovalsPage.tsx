@@ -21,6 +21,10 @@ import { describeInput } from './describeInput';
 import { ExecutionLog } from './ExecutionLog';
 import { RunsLog } from './RunsLog';
 import { APPROVAL_STATUS } from './statusLabels';
+import { useRuns } from '@/stores/runs';
+import { PERMISSIONS } from '@/domain/types';
+import { toolLabel } from '@/features/agents/runPresentation';
+import { toolForAction } from '@/app/agentRuntime';
 
 type Tab = 'requests' | 'runs' | 'log';
 
@@ -30,6 +34,7 @@ type Tab = 'requests' | 'runs' | 'log';
  */
 export function ApprovalsPage() {
   const workspace = useWorkspace((state) => state);
+  const runCount = useRuns((runs) => runs.length);
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
   const tab: Tab = requested === 'log' || requested === 'runs' ? requested : 'requests';
@@ -61,7 +66,7 @@ export function ApprovalsPage() {
             },
             {
               id: 'runs',
-              label: `Runs · ${String(workspace.runs.length)}`,
+              label: `Runs · ${String(runCount)}`,
               content: tab === 'runs' ? <RunsLog workspace={workspace} /> : null,
             },
             {
@@ -187,6 +192,7 @@ function RequestCard({
           </p>
         </div>
       </div>
+      <RequestOrigin approval={approval} />
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-muted">Their reason</dt>
@@ -347,5 +353,48 @@ function DecisionDialog({
         />
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * Where a request came from (Phase 2.4): the assignment and plan step, or a Talk
+ * conversation, plus the tool and the permission it uses. Read from the run
+ * record and the tool registry, so it says what the employee was doing and
+ * what kind of change this is, separate from any chat message.
+ */
+function RequestOrigin({ approval }: { approval: ApprovalRequest }) {
+  // A stored run record (a stable reference): selecting a new object here would
+  // re-render forever. The step is derived outside the selector.
+  const run = useRuns((runs) =>
+    runs.find(
+      (item) =>
+        item.pendingExecutionIds.includes(approval.executionId) ||
+        item.steps.some((step) => step.executionId === approval.executionId),
+    ),
+  );
+  const origin = run
+    ? {
+        run,
+        step: run.plan?.steps.find((item) => item.executionIds.includes(approval.executionId)),
+      }
+    : undefined;
+  const tool = toolForAction(approval.action.type);
+  const permission =
+    tool?.permission && tool.permission in PERMISSIONS
+      ? PERMISSIONS[tool.permission as keyof typeof PERMISSIONS].label
+      : null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+      <Badge tone="warning">Changes business data</Badge>
+      {origin ? (
+        <span className="break-words">
+          {origin.run.origin === 'message' ? 'From a Talk conversation' : 'Assignment'}
+          {origin.run.origin === 'instruction' ? `: “${origin.run.instruction.slice(0, 120)}”` : ''}
+          {origin.step ? ` · step “${origin.step.title}”` : ''}
+        </span>
+      ) : null}
+      {tool ? <span>Tool: {toolLabel(tool.name)}</span> : null}
+      {permission ? <span>Permission: {permission}</span> : null}
+    </div>
   );
 }

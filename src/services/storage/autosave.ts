@@ -20,11 +20,11 @@ export interface AutosaverDependencies {
   /** After every successful write (Phase 2.2: tell other tabs). */
   readonly onSaved?: (revision: number) => void;
   /**
-   * A write was refused because another tab saved first. May bring this tab's
-   * state onto the newer copy (via `rebase` + a new state) and return true to try
-   * again; false leaves the conflict to the user, exactly as before.
+   * What to keep as the "pre-overwrite" backup before `overwrite()` replaces the
+   * newer copy on disk (Phase 2.3: the record plus the run store, so a backup is
+   * a complete, importable snapshot). Defaults to the saved record alone.
    */
-  readonly onConflict?: () => Promise<boolean>;
+  readonly backupPayload?: () => Promise<unknown>;
 }
 
 export interface Autosaver {
@@ -81,8 +81,6 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
   let settled: Promise<void> = Promise.resolve();
   /** Set by `overwrite()`: the next write replaces whatever is on disk (after a backup). */
   let overwriteNext = false;
-  /** Rebase attempts for the current write (bounded: never loop forever). */
-  let rebases = 0;
 
   const drain = async (): Promise<void> => {
     try {
@@ -94,7 +92,7 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
         const savedAt = clock.now();
         try {
           if (overwriteNext) {
-            const newer = await storage.load();
+            const newer = await (dependencies.backupPayload ?? (() => storage.load()))();
             if (newer !== null) {
               await storage.saveBackup({
                 createdAt: savedAt,
@@ -110,21 +108,9 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
           saved = target;
           onStatus({ state: 'saved', at: savedAt });
         } catch (error) {
-          const described = describeStorageError(error);
-          // Another tab saved first: let the owner try a safe rebase before asking the user.
-          if (
-            described.kind === 'conflict' &&
-            !overwriteNext &&
-            dependencies.onConflict &&
-            rebases < 3
-          ) {
-            rebases += 1;
-            if (await dependencies.onConflict()) continue;
-          }
-          onStatus({ state: 'error', ...described });
+          onStatus({ state: 'error', ...describeStorageError(error) });
           return;
         }
-        rebases = 0;
         dependencies.onSaved?.(revision);
       }
     } finally {

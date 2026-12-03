@@ -219,7 +219,7 @@ describe('permissions and scope', () => {
     expect(business(h.state()).tasks).toEqual(before.tasks);
   });
 
-  it("needs approval to take over someone else's work, but not to pick up unowned work", () => {
+  it("needs approval for any assignment (Phase 2.4 floor), saying so when it is someone else's work", () => {
     enable(EMP.alex);
     const unowned = unwrap(
       h.commands.createTask(USER_ACTOR, {
@@ -228,7 +228,12 @@ describe('permissions and scope', () => {
         title: 'Footer',
       }),
     ).id;
-    unwrap(h.commands.assignTask(ALEX, { taskId: unowned, assigneeId: EMP.ryan }));
+    const floor = expectError(
+      h.commands.assignTask(ALEX, { taskId: unowned, assigneeId: EMP.ryan }),
+      'approval_required',
+    );
+    expect(floor.message).toContain('Assigning or reassigning work always needs the founder');
+    expect(h.state().tasks[unowned]?.assigneeId).toBeNull();
     const error = expectError(
       h.commands.assignTask(ALEX, {
         taskId: sarahsTask,

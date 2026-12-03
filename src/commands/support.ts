@@ -174,7 +174,6 @@ export function commit(
     executions: state.executions,
     agentConfigs: changes.agentConfigs ?? state.agentConfigs,
     messages: changes.messages ?? state.messages,
-    runs: state.runs,
     settings: changes.settings ?? state.settings,
     activity: appendCapped(state.activity, events, MAX_ACTIVITY_EVENTS),
     notifications: appendCapped(

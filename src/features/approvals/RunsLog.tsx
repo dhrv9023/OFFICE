@@ -5,6 +5,7 @@ import { Select } from '@/components/Field';
 import type { EmployeeId } from '@/domain/ids';
 import type { WorkspaceState } from '@/domain/types';
 import { RunCard } from '@/features/agents/RunCard';
+import { useRuns } from '@/stores/runs';
 
 const PAGE = 20;
 
@@ -12,10 +13,11 @@ const PAGE = 20;
 export function RunsLog({ workspace }: { workspace: WorkspaceState }) {
   const [employee, setEmployee] = useState<EmployeeId | 'all'>('all');
   const [shown, setShown] = useState(PAGE);
-  const runs = [...workspace.runs]
+  const all = useRuns((list) => list);
+  const runs = [...all]
     .reverse()
     .filter((run) => employee === 'all' || run.employeeId === employee);
-  if (workspace.runs.length === 0) {
+  if (all.length === 0) {
     return (
       <EmptyState
         compact

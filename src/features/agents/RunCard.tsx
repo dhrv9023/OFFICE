@@ -9,6 +9,8 @@ import { cn } from '@/components/cn';
 import { RelativeTime } from '@/components/time';
 import { toast } from '@/components/toast/toastStore';
 import { isTerminalRunStatus, type Run } from '@/domain/types';
+import { DeliverableView } from './DeliverableView';
+import { PlanView } from './PlanView';
 import {
   formatDuration,
   formatTokens,
@@ -19,9 +21,9 @@ import {
 } from './runPresentation';
 
 /**
- * One run, exactly as recorded: its state, each operational step (tool, input,
- * outcome), usage, and the employee's own report. The report is the model's
- * words; the steps show what the company actually confirmed.
+ * One run, exactly as recorded: its state, its plan (Phase 2.4), each operational
+ * step (tool, input, outcome), usage, and its deliverable. The employee's words
+ * are labelled as such; the evidence shows what the company actually confirmed.
  */
 export function RunCard({
   run,
@@ -35,8 +37,15 @@ export function RunCard({
   const [expanded, setExpanded] = useState(!compact);
   const status = RUN_STATUS[run.status];
   const ended = isTerminalRunStatus(run.status);
-  const actions = run.steps.filter((step) => step.kind === 'action' || step.kind === 'reply');
-  const confirmed = actions.filter((step) => step.status === 'succeeded').length;
+  // Each action counted once, by its latest recorded outcome: steps are
+  // append-only, so an approved action's "waiting" step is followed by the
+  // founder's decision on the same execution.
+  const outcomes = new Map<string, string>();
+  for (const step of run.steps) {
+    if (step.executionId) outcomes.set(step.executionId, step.status);
+  }
+  const actions = [...outcomes.values()];
+  const confirmed = actions.filter((status) => status === 'succeeded').length;
 
   // Phase 2.2: the run may be executing in another tab of this workspace.
   const elsewhere =
@@ -104,6 +113,8 @@ export function RunCard({
         </p>
       ) : null}
 
+      {run.plan ? <PlanView plan={run.plan} /> : null}
+
       {compact ? (
         <button
           type="button"
@@ -160,7 +171,9 @@ export function RunCard({
         </ol>
       ) : null}
 
-      {run.result ? (
+      {run.deliverable ? (
+        <DeliverableView deliverable={run.deliverable} />
+      ) : run.result ? (
         <div className={cn('mt-3 rounded-md border border-line bg-surface-raised p-2.5')}>
           <p className="text-xs font-medium text-muted">
             Their report (their words — check the confirmed steps above)

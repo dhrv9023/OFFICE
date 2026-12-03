@@ -6,7 +6,7 @@ import { createSequentialIdGenerator } from '@/domain/ids';
 import type { Result } from '@/domain/result';
 import { validateWorkspace } from '@/domain/rules/workspaceIntegrity';
 import { createSeedWorkspace, OFFICE_LAYOUT } from '@/domain/seed';
-import type { WorkspaceState } from '@/domain/types';
+import type { WorkspaceState, Run } from '@/domain/types';
 
 /** Recursively freezes a value so any accidental mutation throws. */
 export function deepFreeze<T>(value: T): T {
@@ -41,12 +41,39 @@ export interface Harness {
   readonly runRecorder: ReturnType<typeof createCommands>['runRecorder'];
   /** Current state (deep-frozen, so handlers that mutate would throw). */
   state(): WorkspaceState;
+  /** Agent runs (Phase 2.3: their own store, not in the workspace). */
+  runs(): readonly Run[];
   /** Called after every commit (the agent runtime's workspace-change signal). */
   subscribe(listener: () => void): () => void;
   /** How many times a command committed. */
   commits(): number;
   /** Asserts every workspace invariant holds. */
   expectConsistent(): void;
+}
+
+/**
+ * A run cache in memory that notifies listeners (Phase 2.3), standing in for the
+ * app's run store.
+ */
+export function createObservableRunCache(initial: readonly Run[] = []) {
+  let runs = initial;
+  const listeners = new Set<() => void>();
+  return {
+    port: {
+      getState: () => runs,
+      setState: (next: readonly Run[]) => {
+        runs = next;
+        for (const listener of [...listeners]) listener();
+      },
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    runs: () => runs,
+  };
 }
 
 /** Commands bound to an in-memory store with deterministic IDs and time. */
@@ -71,7 +98,9 @@ export function createHarness(
   let state = deepFreeze(initial);
   let commits = 0;
   const listeners = new Set<() => void>();
+  const runCache = createObservableRunCache();
   const { commands, executor, gatewayFor, readerFor, runRecorder } = createCommands({
+    runs: runCache.port,
     store: {
       getState: () => state,
       setState: (next) => {
@@ -91,6 +120,7 @@ export function createHarness(
     readerFor,
     runRecorder,
     state: () => state,
+    runs: runCache.runs,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

@@ -131,6 +131,165 @@ export interface RunUsage {
   readonly costUsd: number | null;
 }
 
+/* ───────── Execution plans and deliverables (Phase 2.4) ───────── */
+
+/**
+ * One step of an execution plan. Its lifecycle (PLAN_STEP_TRANSITIONS):
+ *
+ *   pending → ready → running ⇄ awaiting_approval
+ *                        ├→ completed   (closed by the employee; no unresolved action)
+ *                        └→ failed      (an action failed, or the employee said so)
+ *   pending | ready → skipped           (not done; always with a reason)
+ *   any unfinished → cancelled          (the run ended before it)
+ *
+ * `pending` = a dependency is not finished; `ready` = it may begin. Terminal
+ * states never change. Only the runtime moves steps, from what actually happened.
+ */
+export const PLAN_STEP_STATUSES = [
+  'pending',
+  'ready',
+  'running',
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'skipped',
+  'cancelled',
+] as const;
+export type PlanStepStatus = (typeof PLAN_STEP_STATUSES)[number];
+
+export const PLAN_STEP_TRANSITIONS: Readonly<Record<PlanStepStatus, readonly PlanStepStatus[]>> = {
+  pending: ['ready', 'skipped', 'cancelled'],
+  ready: ['running', 'skipped', 'cancelled'],
+  running: ['awaiting_approval', 'completed', 'failed', 'cancelled'],
+  awaiting_approval: ['running', 'failed', 'cancelled'],
+  completed: [],
+  failed: [],
+  skipped: [],
+  cancelled: [],
+};
+
+export const isTerminalStepStatus = (status: PlanStepStatus): boolean =>
+  PLAN_STEP_TRANSITIONS[status].length === 0;
+
+/** What a step can do: read only, or propose changes to business data. Derived from its tools. */
+export type PlanStepRisk = 'read_only' | 'business_change';
+
+export interface PlanStep {
+  /** Chosen by the employee, unique in the plan (e.g. "s1"). */
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly expectedOutput: string;
+  /** Registered tool names this step may use (validated when the plan is submitted). */
+  readonly tools: readonly string[];
+  /** Steps that must be finished (completed or skipped) before this one can begin. */
+  readonly dependsOn: readonly string[];
+  /** Derived by the runtime from `tools`, never taken from the model. */
+  readonly risk: PlanStepRisk;
+  /** Whether the step's actions will need the founder (derived from policy and access). */
+  readonly needsApproval: boolean;
+  readonly status: PlanStepStatus;
+  /** Tool calls made during this step. */
+  readonly toolCalls: number;
+  /** Calls refused or failed during this step; at the policy limit the step fails. */
+  readonly failures: number;
+  /** Actions (Phase 1.8 executions) submitted during this step, in order. */
+  readonly executionIds: readonly ExecutionId[];
+  /** How it ended, in a sentence: the employee's summary, or the recorded failure/skip reason. */
+  readonly outcome: string;
+  readonly startedAt: string | null;
+  readonly endedAt: string | null;
+}
+
+/**
+ * The employee's plan for an assignment, kept on its run (so it is versioned,
+ * synced, exported and recovered with it). There is no stored plan status: it
+ * is always derived from the steps (`planStatus`).
+ */
+export interface ExecutionPlan {
+  readonly objective: string;
+  readonly steps: readonly PlanStep[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export const DELIVERABLE_STATUSES = [
+  'completed',
+  'partially_completed',
+  'failed',
+  'cancelled',
+  'waiting_for_approval',
+] as const;
+export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
+
+/** One action behind a deliverable, exactly as the execution history records it. */
+export interface DeliverableAction {
+  readonly executionId: ExecutionId;
+  readonly action: string;
+  readonly summary: string;
+  readonly status: ExecutionStatus;
+  /** Entities the action targeted or created, from the execution record. */
+  readonly entityIds: readonly string[];
+  /** The plan step it was submitted in, if any. */
+  readonly stepId: string | null;
+}
+
+/**
+ * The employee's final report. The narrative fields are the employee's own words
+ * and prove nothing; `actions`, `completedSteps`, `failedSteps`, `entityIds` and
+ * `status` are derived by the runtime from execution records and the plan.
+ */
+export interface Deliverable {
+  readonly objective: string;
+  readonly summary: string;
+  readonly findings: readonly string[];
+  readonly recommendations: readonly string[];
+  readonly outstanding: readonly string[];
+  readonly completedSteps: readonly {
+    readonly stepId: string;
+    readonly title: string;
+    readonly outcome: string;
+  }[];
+  readonly failedSteps: readonly {
+    readonly stepId: string;
+    readonly title: string;
+    readonly reason: string;
+  }[];
+  readonly actions: readonly DeliverableAction[];
+  readonly entityIds: readonly string[];
+  readonly status: DeliverableStatus;
+  /** `employee`: submitted by the employee; `runtime`: written because the run ended otherwise. */
+  readonly author: 'employee' | 'runtime';
+  readonly createdAt: string;
+}
+
+/**
+ * Hard limits for agent execution (Phase 2.4), in one place. The model cannot
+ * change them; per-employee settings (turns, time, tokens, cost) stay in
+ * AgentConfig and are capped by it.
+ */
+export const EXECUTION_POLICY = {
+  /** Steps in one plan. */
+  maxPlanSteps: 8,
+  /** Tools one step may list. */
+  maxStepTools: 6,
+  /** Dependencies one step may have. */
+  maxStepDependencies: 7,
+  /** Tool calls in one run (every tool, including planning). */
+  maxToolCalls: 40,
+  /** Refused or failed calls in one step before the step fails (bounded retries). */
+  maxStepFailures: 3,
+  /** Plans one run may submit (no re-planning loops). */
+  maxPlans: 1,
+  /** Text sizes. */
+  objective: 600,
+  stepTitle: 120,
+  stepText: 600,
+  reportText: 4_000,
+  reportItems: 12,
+  reportItem: 600,
+} as const;
+
 export interface Run {
   readonly id: RunId;
   readonly employeeId: EmployeeId;
@@ -159,6 +318,12 @@ export interface Run {
   readonly result: string;
   readonly error: { readonly code: string; readonly message: string } | null;
   readonly transcript: readonly ModelMessage[];
+  /** Phase 2.4: the employee's execution plan, once submitted (null: none). */
+  readonly plan: ExecutionPlan | null;
+  /** Phase 2.4: the final report, written when the run ends (null until then). */
+  readonly deliverable: Deliverable | null;
+  /** Phase 2.4: tool calls made so far (bounded by EXECUTION_POLICY.maxToolCalls). */
+  readonly toolCalls: number;
 }
 
 export const RUN_LIMITS = {

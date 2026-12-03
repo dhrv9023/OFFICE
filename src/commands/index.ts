@@ -4,9 +4,15 @@ import { randomIdGenerator } from '@/services/ids';
 import { tabChannel } from '@/services/tabChannel';
 import { createIndexedDbStorage } from '@/services/storage/indexedDbStorage';
 import { appStore } from '@/stores/internal/appStore';
+import { runStore } from '@/stores/internal/runStore';
 import { workspaceStore } from '@/stores/internal/workspaceStore';
 import { useUiStore } from '@/stores/uiStore';
-import { createCommands, type Commands, type WorkspaceStorePort } from './createCommands';
+import {
+  createCommands,
+  type Commands,
+  type RunCachePort,
+  type WorkspaceStorePort,
+} from './createCommands';
 import { createWorkspaceLifecycle, type WorkspaceLifecycle } from './workspaceLifecycle';
 
 export type { AgentGateway, Commands } from './createCommands';
@@ -36,6 +42,7 @@ export type {
 export type { UpdateProjectInput } from './handlers/updateProject';
 export type { UpdateTaskInput } from './handlers/updateTask';
 export type {
+  WorkspaceExportFile,
   FileDownload,
   ImportOutcome,
   ImportPreview,
@@ -51,6 +58,14 @@ const workspacePort: WorkspaceStorePort = {
   getState: () => workspaceStore.getState(),
   setState: (next) => {
     workspaceStore.setState(next, true);
+  },
+};
+
+/** This tab's agent runs (Phase 2.3): a view of the IndexedDB run store. */
+const runPort: RunCachePort = {
+  getState: () => runStore.getState().runs,
+  setState: (runs) => {
+    runStore.setState({ runs }, true);
   },
 };
 
@@ -75,6 +90,15 @@ export const workspaceLifecycle: WorkspaceLifecycle = createWorkspaceLifecycle({
   onSaved: (revision) => {
     tabChannel.post({ type: 'saved', revision });
   },
+  // Phase 2.3: runs have their own store and their own announcements.
+  runs: runPort,
+  subscribeRuns: (listener) => runStore.subscribe(listener),
+  onRunsSaved: (ids) => {
+    tabChannel.post({ type: 'runs', ids });
+  },
+  onReplaced: () => {
+    tabChannel.post({ type: 'replaced' });
+  },
 });
 
 /**
@@ -83,6 +107,7 @@ export const workspaceLifecycle: WorkspaceLifecycle = createWorkspaceLifecycle({
  */
 const bound = createCommands({
   store: workspacePort,
+  runs: runPort,
   clock: systemClock,
   ids: randomIdGenerator,
   isAvailable: () => {

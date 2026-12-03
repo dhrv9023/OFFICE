@@ -15,6 +15,7 @@ import { agentReadiness } from './readiness';
 import { RunCard } from './RunCard';
 import { useProviders, usesGeminiKey } from './useProviders';
 import { useProviderStatus } from './useProviderStatus';
+import { useRuns } from '@/stores/runs';
 
 /**
  * Talk (Phase 2.1): a real, persisted conversation. The founder's message is a
@@ -36,6 +37,7 @@ export function TalkPanel({
 }) {
   const { employee, department } = member;
   const workspace = useWorkspace((state) => state);
+  const allRuns = useRuns((all) => all);
   const { state: service } = useProviderStatus();
   const [draft, setDraft] = useState('');
   const formId = useId();
@@ -52,7 +54,7 @@ export function TalkPanel({
       (message.from === 'user' && message.to === employee.id) ||
       (message.from === employee.id && message.to === 'user'),
   );
-  const runs = workspace.runs.filter((run) => run.employeeId === employee.id);
+  const runs = allRuns.filter((run) => run.employeeId === employee.id);
   const latest = [...runs].reverse().find((run) => run.origin === 'message');
   const busy = runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status));
 

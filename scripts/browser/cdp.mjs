@@ -125,10 +125,13 @@ export function app(page, origin, outDir) {
     })()`);
   };
 
-  /** Reads the live workspace (development server only: modules are served from /src). */
+  /**
+   * Reads the live workspace (development server only: modules are served from
+   * /src). `w.runs` is the run store (Phase 2.3: runs are no longer in the workspace).
+   */
   const workspace = (expression) =>
     evaluate(
-      `(async () => { const { getWorkspace } = await import('/src/stores/workspace.ts'); const w = getWorkspace(); return ${expression}; })()`,
+      `(async () => { const { getWorkspace } = await import('/src/stores/workspace.ts'); const { getRuns } = await import('/src/stores/runs.ts'); const w = { ...getWorkspace(), runs: getRuns() }; return ${expression}; })()`,
     );
 
   /** Runs app commands as the founder (development server only). */

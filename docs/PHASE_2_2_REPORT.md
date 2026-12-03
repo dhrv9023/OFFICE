@@ -81,7 +81,7 @@ Also covered: lock busy at decision time → resumed when it frees; skipped resu
 
 ## 6. Two-tab browser evidence
 
-`scripts/browser/phase-2-2.mjs`: two (at one point three) real tabs of one headless Chrome profile — shared IndexedDB, Web Locks and `BroadcastChannel` — the real Vite proxy and provider service (isolated temporary credential and connection files; no real key loaded), and a scripted model on 127.0.0.1:8899 reached through a model connection. **26 of 26 checks pass** ([checks.txt](screenshots/phase-2.2/checks.txt)), including no failed save, no console errors and no horizontal overflow.
+`scripts/browser/phase-2-2.mjs`: two (at one point three) real tabs of one headless Chrome profile — shared IndexedDB, Web Locks and `BroadcastChannel` — the real Vite proxy and provider service (isolated temporary credential and connection files; no real key loaded), and a scripted model on 127.0.0.1:8899 reached through a model connection. **23 of 23 checks pass** ([checks.txt](screenshots/phase-2.2/checks.txt); corrected in Phase 2.3 — this report first said 26, a miscount of the same run), including no failed save, no console errors and no horizontal overflow.
 
 ## 7. Crash recovery — and what happens when a model call succeeds but its answer is lost
 

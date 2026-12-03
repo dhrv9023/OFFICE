@@ -9,6 +9,7 @@ import { toast } from '@/components/toast/toastStore';
 import { summarize } from '@/domain/snapshot/format';
 import { useAppStatus } from '@/stores/appStatus';
 import { getWorkspace } from '@/stores/workspace';
+import { getRuns } from '@/stores/runs';
 
 /** Files far larger than any real workspace are refused before being read. */
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -87,7 +88,7 @@ export function WorkspaceDataSettings() {
         <div className="divide-y divide-line border-t border-line">
           <SettingRow
             title="Export workspace"
-            description="Download a JSON file with every department, employee, project, task, activity event and notification."
+            description="Download a JSON file with every department, employee, project, task, activity event, notification and agent run."
             action={
               <Button icon={Download} disabled={busy} onClick={exportWorkspaceToFile}>
                 Export
@@ -255,11 +256,12 @@ function ImportErrorMessage({ error }: { error: LifecycleError }) {
 }
 
 function ImportComparison({ preview }: { preview: ImportPreview }) {
-  const current = summarize(getWorkspace());
+  const current = summarize(getWorkspace(), getRuns());
   const rows: readonly [string, number, number][] = [
     ['Employees', current.employees, preview.summary.employees],
     ['Projects', current.projects, preview.summary.projects],
     ['Tasks', current.tasks, preview.summary.tasks],
+    ['Agent runs', current.runs, preview.summary.runs],
     ['Activity events', current.activityEvents, preview.summary.activityEvents],
     ['Notifications', current.notifications, preview.summary.notifications],
   ];

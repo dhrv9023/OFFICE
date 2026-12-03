@@ -4,7 +4,7 @@ import { defaultGrants } from '@/domain/rules/access';
 import { createExport, serializeExport } from '@/domain/snapshot/format';
 import { USER_ACTOR, type Grant, type ModelCall, type Run } from '@/domain/types';
 import { DEPT, EMP } from '@/test/factories';
-import { createHarness, createManualClock, unwrap, type Harness } from '@/test/harness';
+import { createHarness, createManualClock, present, unwrap, type Harness } from '@/test/harness';
 import { canTransition } from './lifecycle';
 import { validateProposal } from './proposal';
 import {
@@ -18,7 +18,7 @@ import {
 } from './provider';
 import { createLocalCoordinationHub } from './coordination';
 import { createAgentRuntime, type RunResult } from './runtime';
-import { NOT_AVAILABLE } from './tools';
+import { NOT_AVAILABLE, PLAN_TOOL_NAMES } from './tools';
 
 /*
  * Runtime tests (Phase 2.1). The provider below is a TEST DOUBLE that returns
@@ -44,6 +44,17 @@ const tools = (...calls: ModelCall[]): ModelResponse => ({
   stopReason: 'tool_calls',
   raw: null,
 });
+/** Phase 2.4: an assignment's first change needs a plan step that lists its tool. */
+const planCalls = (toolNames: readonly string[]): ModelCall[] => [
+  call('submit_plan', {
+    objective: 'Do the assignment.',
+    steps: [{ id: 's1', title: 'Do it', tools: [...toolNames] }],
+  }),
+  call('begin_step', { step_id: 's1' }),
+];
+const planned = (...calls: ModelCall[]): ModelResponse =>
+  tools(...planCalls([...new Set(calls.map((item) => item.name))]), ...calls);
+
 const say = (text: string): ModelResponse => ({
   text,
   calls: [],
@@ -148,7 +159,7 @@ const runOf = (result: RunResult): Run => {
   if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
   return result.run;
 };
-const stored = (id: Run['id']) => h.state().runs.find((run) => run.id === id);
+const stored = (id: Run['id']) => h.runs().find((run) => run.id === id);
 const moveOwn = (status = 'in_progress') =>
   call('propose_change_task_status', {
     taskId: ryansTask,
@@ -161,14 +172,17 @@ function nth<T>(items: readonly T[], index: number): T {
   if (item === undefined) throw new Error(`expected item ${String(index)}`);
   return item;
 }
+/** Results of reads and actions (planning acknowledgements, Phase 2.4, left out). */
 const toolResults = (request: ModelRequest) =>
-  request.messages.flatMap((message) => (message.role === 'tool' ? message.results : []));
+  request.messages
+    .flatMap((message) => (message.role === 'tool' ? message.results : []))
+    .filter((result) => !(PLAN_TOOL_NAMES as readonly string[]).includes(result.name));
 
 describe('lifecycle', () => {
   it('reads, proposes through the gateway, and completes with what the pipeline confirmed', async () => {
     const { provider, seen } = scripted([
       () => tools(call('read_my_tasks')),
-      () => tools(moveOwn()),
+      () => planned(moveOwn()),
       () => say('I started the header build.'),
     ]);
     const run = runOf(await runtimeWith(provider).start(EMP.ryan, 'Start your work.'));
@@ -244,7 +258,7 @@ describe('lifecycle', () => {
     const live = runtime.activeRunFor(EMP.ryan);
     if (!live) throw new Error('expected a live run');
     await runtime.cancel(live.id);
-    deliver(tools(moveOwn()));
+    deliver(planned(moveOwn()));
     const run = runOf(await pending);
     expect(run.status).toBe('cancelled');
     expect(h.state().tasks[ryansTask]?.status).toBe('todo');
@@ -253,7 +267,7 @@ describe('lifecycle', () => {
   });
 
   it('times out, saying actions already submitted keep their outcome', async () => {
-    const { provider } = scripted([() => tools(moveOwn()), hang]);
+    const { provider } = scripted([() => planned(moveOwn()), hang]);
     const run = runOf(
       await runtimeWith(provider, { maxRunDurationMs: 50 }).start(EMP.ryan, 'Work.'),
     );
@@ -351,7 +365,8 @@ describe('lifecycle', () => {
     ]);
     const run = runOf(await runtimeWith(provider).start(EMP.ryan, 'Loop.'));
     expect(seen).toHaveLength(2);
-    expect(run.status).toBe('completed');
+    // Phase 2.4: a limit stops the run with its reason; it is not "completed".
+    expect(run).toMatchObject({ status: 'failed', error: { code: 'budget_exceeded' } });
     expect(run.steps.at(-1)?.name).toBe('iteration_limit');
   });
 });
@@ -394,7 +409,7 @@ describe('readiness and configuration', () => {
 
   it('starts nothing, and stops submitting, when changes cannot be saved', async () => {
     persist = false;
-    const { provider } = scripted([() => tools(moveOwn())]);
+    const { provider } = scripted([() => planned(moveOwn())]);
     expect(await runtimeWith(provider).start(EMP.ryan, 'Work.')).toMatchObject({
       ok: false,
       error: { code: 'persistence_unavailable' },
@@ -404,7 +419,7 @@ describe('readiness and configuration', () => {
       () => tools(call('read_my_tasks')),
       () => {
         persist = false;
-        return tools(moveOwn());
+        return planned(moveOwn());
       },
     ]);
     const run = runOf(await runtimeWith(second.provider).start(EMP.ryan, 'Work.'));
@@ -415,7 +430,7 @@ describe('readiness and configuration', () => {
   it('keeps credentials and keys out of runs and exports', async () => {
     const { provider } = scripted([() => tools(call('read_my_profile')), () => say('Hello.')]);
     await runtimeWith(provider).start(EMP.ryan, 'Introduce yourself.');
-    const exported = serializeExport(createExport(h.state(), 'now'));
+    const exported = serializeExport(createExport(h.state(), h.runs(), 'now'));
     expect(exported).toContain('"runs"');
     expect(exported).not.toMatch(/apiKey|AIza|x-goog-api-key/);
   });
@@ -502,6 +517,7 @@ describe('actions', () => {
     const { provider } = scripted([
       () =>
         tools(
+          ...planCalls(['propose_change_task_status']),
           call('propose_change_task_status', {
             taskId: sarahsTask,
             status: 'in_progress',
@@ -513,7 +529,9 @@ describe('actions', () => {
       () => say('Some of that was not allowed.'),
     ]);
     const run = runOf(await runtimeWith(provider).start(EMP.ryan, 'Work.'));
-    expect(run.steps.map((step) => step.status)).toEqual(['denied', 'refused', 'denied']);
+    // Denied by the pipeline; refused by schema validation (no explanation); and the
+    // delete is not a tool Ryan has, so it cannot be in his plan: refused first.
+    expect(run.steps.map((step) => step.status)).toEqual(['denied', 'refused', 'refused']);
     expect(h.state().tasks[sarahsTask]?.status).toBe('todo');
     expect(h.state().tasks[ryansTask]).toBeDefined();
   });
@@ -528,15 +546,27 @@ describe('actions', () => {
         explanation: 'Footer needed.',
       });
     const { provider } = scripted([
-      () => tools(create(), create()),
+      () => planned(create(), create()),
       () => tools(create()),
       () => say('ok'),
     ]);
     const tasks = Object.keys(h.state().tasks).length;
-    const run = runOf(await runtimeWith(provider).start(EMP.ryan, 'Plan.'));
+    const runtime = runtimeWith(provider);
+    // Creating a task needs the founder (Phase 2.4 floor): the duplicate in the
+    // same turn is held, not submitted.
+    const waiting = runOf(await runtime.start(EMP.ryan, 'Plan.'));
+    expect(waiting.status).toBe('waiting_for_approval');
+    expect(waiting.steps.map((step) => step.status)).toEqual(['awaiting_approval', 'refused']);
+    const approval = present(h.state().approvals.find((item) => item.status === 'pending'));
+    unwrap(h.commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
+    await runtime.settled();
+    // After approval the model proposes the identical action again: not run again.
+    const run = present(stored(waiting.id));
+    expect(run.status).toBe('completed');
     expect(Object.keys(h.state().tasks)).toHaveLength(tasks + 1);
-    expect(new Set(run.steps.map((step) => step.executionId)).size).toBe(1);
-    expect(run.steps[1]?.outcome).toMatch(/not run again/);
+    const actionSteps = run.steps.filter((step) => step.kind === 'action');
+    expect(new Set(actionSteps.map((step) => step.executionId)).size).toBe(1);
+    expect(actionSteps.at(-1)?.outcome).toMatch(/not run again/);
   });
 });
 
@@ -565,7 +595,7 @@ describe('approvals', () => {
   it('waits for the founder, then resumes the model with the real outcome', async () => {
     askFirst();
     const { provider, seen } = scripted([
-      () => tools(proposeTask(), call('read_my_tasks')),
+      () => planned(proposeTask(), call('read_my_tasks')),
       () => say('The footer task was created after your approval.'),
     ]);
     const runtime = runtimeWith(provider);
@@ -593,7 +623,7 @@ describe('approvals', () => {
   it('tells the model about a rejection, and nothing is applied', async () => {
     askFirst();
     const { provider, seen } = scripted([
-      () => tools(proposeTask()),
+      () => planned(proposeTask()),
       () => say('You rejected it.'),
     ]);
     const runtime = runtimeWith(provider);
@@ -612,7 +642,7 @@ describe('approvals', () => {
     unwrap(
       h.commands.updateWorkspaceSettings(USER_ACTOR, { patch: { approvalExpiryMinutes: 15 } }),
     );
-    const { provider, seen } = scripted([() => tools(proposeTask())]);
+    const { provider, seen } = scripted([() => planned(proposeTask())]);
     const runtime = runtimeWith(provider);
     const waiting = runOf(await runtime.start(EMP.ryan, 'Plan.'));
     const approval = pendingApproval();
@@ -633,7 +663,7 @@ describe('approvals', () => {
 
   it('cancelling while waiting withdraws the request, so a later decision cannot apply it', async () => {
     askFirst();
-    const { provider, seen } = scripted([() => tools(proposeTask())]);
+    const { provider, seen } = scripted([() => planned(proposeTask())]);
     const runtime = runtimeWith(provider);
     const waiting = runOf(await runtime.start(EMP.ryan, 'Plan.'));
     const approval = pendingApproval();
@@ -650,7 +680,7 @@ describe('approvals', () => {
 
   it('survives a reload while waiting: the new runtime resumes after the decision', async () => {
     askFirst();
-    const first = scripted([() => tools(proposeTask())]);
+    const first = scripted([() => planned(proposeTask())]);
     const before = runtimeWith(first.provider);
     const waiting = runOf(await before.start(EMP.ryan, 'Plan.'));
     before.dispose(); // the page went away
@@ -672,7 +702,7 @@ describe('approvals', () => {
   });
 
   it('closes a run a reload interrupted mid-call; submitted actions keep their outcome', async () => {
-    const first = scripted([() => tools(moveOwn()), hang]);
+    const first = scripted([() => planned(moveOwn()), hang]);
     const closedTab = hub.tab();
     const before = runtimeWith(first.provider, { tab: closedTab });
     void before.start(EMP.ryan, 'Work.');
@@ -695,7 +725,7 @@ describe('approvals', () => {
 
 describe('retries', () => {
   const failedRun = async () => {
-    const { provider } = scripted([() => tools(moveOwn('in_review')), () => say('That failed.')]);
+    const { provider } = scripted([() => planned(moveOwn('in_review')), () => say('That failed.')]);
     const runtime = runtimeWith(provider);
     const run = runOf(await runtime.start(EMP.ryan, 'Submit for review.'));
     const executionId = run.steps[0]?.executionId;
@@ -718,7 +748,7 @@ describe('retries', () => {
 
   it('refuses to retry what succeeded, and re-checks authorization', async () => {
     const failed = await failedRun();
-    const { provider } = scripted([() => tools(moveOwn()), () => say('ok')]);
+    const { provider } = scripted([() => planned(moveOwn()), () => say('ok')]);
     const runtime = runtimeWith(provider);
     const run = runOf(await runtime.start(EMP.ryan, 'Work.'));
     expect(

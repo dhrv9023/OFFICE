@@ -63,6 +63,19 @@ export interface DependencyView {
   readonly title: string | null;
 }
 
+/** One event of a project's history (Phase 2.4). */
+export interface ActivityView {
+  readonly at: string;
+  readonly type: string;
+  readonly description: string;
+  /** "founder", an employee's name, or "system". */
+  readonly by: string;
+  readonly taskId: TaskId | null;
+}
+
+/** How many events `projectActivity` returns at most (the newest). */
+export const ACTIVITY_READ_LIMIT = 25;
+
 export interface ProjectView {
   readonly id: ProjectId;
   readonly name: string;
@@ -303,6 +316,44 @@ export function createReader(getState: () => WorkspaceState, employeeId: Employe
             )
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
             .map((task) => taskView(state, task)),
+        );
+      }),
+
+    /**
+     * A readable project's recent history, newest first (Phase 2.4). Needs
+     * `project.read` on the project; events about a task are included only when
+     * they may read that task (activity text names tasks). At most 25 events.
+     */
+    projectActivity: (id: ProjectId): DomainResult<readonly ActivityView[]> =>
+      read((state) => {
+        const project = state.projects[id];
+        if (!project) return err(invalidReference('project', id, 'projectId'));
+        const allowed = can(state, 'project.read', project.name, projectScope(state, project));
+        if (!allowed.ok) return allowed;
+        const readableTask = (taskId: TaskId) => {
+          const task = state.tasks[taskId];
+          return task !== undefined && can(state, 'task.read', task.title, taskScope(task)).ok;
+        };
+        return ok(
+          state.activity
+            .filter(
+              (event) =>
+                event.projectId === id && (event.taskId === null || readableTask(event.taskId)),
+            )
+            .slice(-ACTIVITY_READ_LIMIT)
+            .reverse()
+            .map((event) => ({
+              at: event.timestamp,
+              type: event.eventType,
+              description: event.description,
+              by:
+                event.actorId === 'user'
+                  ? 'founder'
+                  : event.actorId === 'system'
+                    ? 'system'
+                    : (state.employees[event.actorId]?.name ?? 'a former employee'),
+              taskId: event.taskId,
+            })),
         );
       }),
 

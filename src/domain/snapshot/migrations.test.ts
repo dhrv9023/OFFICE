@@ -46,8 +46,8 @@ function version1Record() {
 }
 
 describe('schema v1 → v2 (Phase 1.6)', () => {
-  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0) and v6 (2.1)', () => {
-    expect(SNAPSHOT_SCHEMA_VERSION).toBe(6);
+  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0), v6 (2.1), v7 (2.3) and v8 (2.4)', () => {
+    expect(SNAPSHOT_SCHEMA_VERSION).toBe(8);
   });
 
   it('gives tasks no deadline and the workspace no meetings', () => {
@@ -310,7 +310,7 @@ describe('schema v5 → v6 (Phase 2.1)', () => {
     const approval = restored.state.approvals[0];
     expect(approval?.status).toBe('pending');
     expect(Date.parse(approval?.expiresAt ?? '') - Date.parse(created)).toBe(24 * 60 * 60_000);
-    expect(restored.state.runs).toEqual([]);
+    expect(restored.runs).toEqual([]); // beside the workspace since Phase 2.3
     expect(restored.state.settings).toEqual({ approvalExpiryMinutes: 24 * 60 });
   });
 

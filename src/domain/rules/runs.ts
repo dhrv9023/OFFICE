@@ -1,7 +1,10 @@
-import { conflict, validationError, type DomainResult } from '../errors';
+import { conflict, validationError, type DomainError, type DomainResult } from '../errors';
 import { err, ok } from '../result';
+import { checkPlanUpdate, validateStoredPlan } from './plans';
 import {
   canChangeRunStatus,
+  DELIVERABLE_STATUSES,
+  EXECUTION_POLICY,
   isTerminalRunStatus,
   RUN_LIMITS,
   RUN_ORIGINS,
@@ -63,11 +66,81 @@ export function validateRun(run: Run, state: Pick<WorkspaceState, 'employees'>):
   ) {
     return fail(`Run ${run.id} has invalid usage figures.`);
   }
+  // Phase 2.4: plan, deliverable and tool-call budget.
+  if (!Number.isInteger(run.toolCalls) || run.toolCalls < 0) {
+    return fail(`Run ${run.id} has an invalid tool-call count.`);
+  }
+  if (run.plan) {
+    const plan = validateStoredPlan(run.plan);
+    if (!plan.ok) return fail(`Run ${run.id}: ${plan.error.message}`);
+  }
+  if (run.deliverable) {
+    const { deliverable } = run;
+    const P = EXECUTION_POLICY;
+    if (
+      !DELIVERABLE_STATUSES.includes(deliverable.status) ||
+      deliverable.summary.length > P.reportText ||
+      [deliverable.findings, deliverable.recommendations, deliverable.outstanding].some(
+        (list) => list.length > P.reportItems || list.some((item) => item.length > P.reportItem),
+      )
+    ) {
+      return fail(`Run ${run.id} has a malformed deliverable.`);
+    }
+    if (!terminal && run.status !== 'waiting_for_approval') {
+      return fail(`Run ${run.id} has a deliverable before it ended.`);
+    }
+  }
   // Defence in depth: nothing that looks like a provider key is ever recorded.
   if (SECRET_LIKE.test(JSON.stringify(run))) {
     return fail(`Run ${run.id} contains something that looks like a credential; it was not saved.`);
   }
   return ok(run);
+}
+
+/**
+ * One run checked against the business workspace it belongs to (Phase 2.3: runs
+ * live in their own store, so this is checked whenever one is loaded or written):
+ * its own rules, plus every pending action must exist in the execution history.
+ */
+export function validateRunInWorkspace(
+  run: Run,
+  state: Pick<WorkspaceState, 'employees' | 'executions'>,
+): DomainResult<Run> {
+  const valid = validateRun(run, state);
+  if (!valid.ok) return valid;
+  for (const executionId of run.pendingExecutionIds) {
+    if (!state.executions.some((execution) => execution.id === executionId)) {
+      return err(
+        validationError(
+          'runs',
+          `Run ${run.id} waits for action ${executionId}, which is not in the execution history.`,
+        ),
+      );
+    }
+  }
+  return ok(run);
+}
+
+/**
+ * A whole run history (an import file, or runs being migrated out of an older
+ * workspace record): every run valid against the workspace, no duplicate IDs.
+ * Returns every problem (empty = acceptable). All-or-nothing for its callers.
+ */
+export function validateRunHistory(
+  runs: readonly Run[],
+  state: Pick<WorkspaceState, 'employees' | 'executions'>,
+): readonly DomainError[] {
+  const problems: DomainError[] = [];
+  const seen = new Set<string>();
+  for (const run of runs) {
+    if (seen.has(run.id)) {
+      problems.push(validationError('runs', `Run ${run.id} appears more than once.`));
+    }
+    seen.add(run.id);
+    const valid = validateRunInWorkspace(run, state);
+    if (!valid.ok) problems.push(valid.error);
+  }
+  return problems;
 }
 
 /**
@@ -98,6 +171,19 @@ export function checkRunUpdate(previous: Run | undefined, next: Run): DomainResu
   }
   if (next.steps.length < previous.steps.length) {
     return err(conflict('run_transition', 'Run steps are append-only.'));
+  }
+  // Phase 2.4: the plan only moves forward; the deliverable is written once; the
+  // tool-call count never goes back.
+  const plan = checkPlanUpdate(previous.plan, next.plan);
+  if (!plan.ok) return plan;
+  if (
+    previous.deliverable !== null &&
+    JSON.stringify(next.deliverable) !== JSON.stringify(previous.deliverable)
+  ) {
+    return err(conflict('run_transition', 'A run’s deliverable is written once.'));
+  }
+  if (next.toolCalls < previous.toolCalls) {
+    return err(conflict('run_transition', 'A run’s tool-call count only grows.'));
   }
   return ok(next);
 }

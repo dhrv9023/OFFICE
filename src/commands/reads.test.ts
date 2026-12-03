@@ -133,6 +133,7 @@ describe('scoped reads', () => {
       'project',
       'projects',
       'projectTasks',
+      'projectActivity',
       'employees',
       'meetings',
       'messages',
@@ -238,7 +239,7 @@ describe('agent configuration', () => {
       'validation',
     );
     expect(error.message).toContain('Credentials are never stored in the workspace');
-    const exported = serializeExport(createExport(h.state(), '2026-03-01T00:00:00.000Z'));
+    const exported = serializeExport(createExport(h.state(), h.runs(), '2026-03-01T00:00:00.000Z'));
     expect(exported).not.toContain('sk-live-123');
     expect(JSON.stringify(createSnapshot(h.state(), 'now'))).not.toMatch(/apiKey|secret|password/i);
   });

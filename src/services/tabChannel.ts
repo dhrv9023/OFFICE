@@ -1,15 +1,19 @@
 /*
  * Messages between tabs of the same workspace (Phase 2.2). Framework-free.
  *
- * Two kinds of message, never data: "a new revision was saved" (other tabs then
- * read it from IndexedDB through the normal validation) and "please stop run X"
- * (only the tab executing it acts). A tab never trusts a message for anything
+ * Signals only, never data: "a new revision was saved", "these runs were written"
+ * and "everything was replaced" (other tabs then read from IndexedDB through the
+ * normal validation), and "please stop run X" (only the tab executing it acts). A tab never trusts a message for anything
  * else: the disk copy and the employee's lock decide.
  */
 
 export type TabMessage =
   | { readonly type: 'saved'; readonly revision: number }
-  | { readonly type: 'cancel'; readonly runId: string };
+  | { readonly type: 'cancel'; readonly runId: string }
+  /** Phase 2.3: these runs were written to the run store (read them from disk). */
+  | { readonly type: 'runs'; readonly ids: readonly string[] }
+  /** Phase 2.3: an import or reset replaced the workspace and every run. */
+  | { readonly type: 'replaced' };
 
 const NAME = 'project-hq';
 
@@ -28,6 +32,14 @@ export const tabChannel = {
       const data = event.data as Partial<TabMessage> | null;
       if (data?.type === 'saved' && typeof data.revision === 'number') listener(data as TabMessage);
       if (data?.type === 'cancel' && typeof data.runId === 'string') listener(data as TabMessage);
+      if (
+        data?.type === 'runs' &&
+        Array.isArray(data.ids) &&
+        data.ids.every((id) => typeof id === 'string')
+      ) {
+        listener(data as TabMessage);
+      }
+      if (data?.type === 'replaced') listener(data);
     };
     channel.addEventListener('message', handler);
     return () => {

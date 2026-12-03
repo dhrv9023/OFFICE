@@ -21,6 +21,7 @@ function fakeLifecycle() {
             meetings: 0,
             activityEvents: 0,
             notifications: 0,
+            runs: 0,
           },
           migrated: false,
         }),

@@ -193,7 +193,49 @@ export function migrateV5ToV6(workspace: unknown): unknown {
   };
 }
 
-/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents); v6: 2.1 (runs, expiry). */
+/**
+ * v6 → v7 (Phase 2.3): agent runs move out of the workspace into their own store.
+ * The payload itself is unchanged here: the embedded `runs` list is lifted out
+ * (and validated) by the restore gate, which hands it to the caller beside the
+ * workspace, so no run can be dropped by a migration. Nothing else changes.
+ */
+export function migrateV6ToV7(workspace: unknown): unknown {
+  if (!isRecord(workspace)) throw new Error('the workspace is not an object');
+  return workspace;
+}
+
+/**
+ * v7 → v8 (Phase 2.4): runs gain an execution plan, a deliverable and a
+ * tool-call count. The workspace payload itself is unchanged; runs (which travel
+ * beside it) are upgraded by `upgradeRunRecord`, applied by the restore gate to
+ * runs from files and by the database upgrade to the run store.
+ */
+export function migrateV7ToV8(workspace: unknown): unknown {
+  if (!isRecord(workspace)) throw new Error('the workspace is not an object');
+  return workspace;
+}
+
+/**
+ * A run record written before Phase 2.4 → the current shape: no plan, no
+ * deliverable, and a tool-call count taken from its recorded steps (the calls it
+ * actually made). Untrusted in, untrusted out (decoding follows); idempotent.
+ */
+export function upgradeRunRecord(run: unknown): unknown {
+  if (!isRecord(run)) return run;
+  const steps = Array.isArray(run.steps) ? (run.steps as unknown[]) : [];
+  const calls = steps.filter(
+    (step) =>
+      isRecord(step) && (step.kind === 'read' || step.kind === 'action' || step.kind === 'reply'),
+  ).length;
+  return {
+    ...run,
+    plan: 'plan' in run ? run.plan : null,
+    deliverable: 'deliverable' in run ? run.deliverable : null,
+    toolCalls: 'toolCalls' in run ? run.toolCalls : calls,
+  };
+}
+
+/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents); v6: 2.1 (runs, expiry); v7: 2.3 (runs in their own store); v8: 2.4 (plans and deliverables on runs). */
 export const SNAPSHOT_MIGRATIONS: MigrationConfig = {
   currentVersion: SNAPSHOT_SCHEMA_VERSION,
   migrations: {
@@ -202,6 +244,8 @@ export const SNAPSHOT_MIGRATIONS: MigrationConfig = {
     3: migrateV3ToV4,
     4: migrateV4ToV5,
     5: migrateV5ToV6,
+    6: migrateV6ToV7,
+    7: migrateV7ToV8,
   },
 };
 

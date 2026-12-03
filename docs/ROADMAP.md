@@ -127,7 +127,7 @@ See [PHASE_2_1_REPORT.md](PHASE_2_1_REPORT.md).
 - **Model tools:** read tools mapped one-to-one to `readerFor`.
 - **Approvals:** expiry as a founder policy.
 
-### 2.2 Reliable multi-tab agent runtime — ✅ implemented and verified in two real tabs (pending founder review)
+### 2.2 Reliable multi-tab agent runtime — ✅ complete (approved)
 
 See [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
 
@@ -136,9 +136,28 @@ See [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
 - **Coordination:** `BroadcastChannel` save announcements and forwarded cancels; decided runs queue for a busy lock; a minute sweep and tab focus re-check.
 - **Exception agreed with the founder:** the OpenAI-compatible "model connections" provider written during this phase was kept (it is outside the reliability scope).
 
-### 2.3 Next (recommended)
+### 2.3 Independent agent run persistence — ✅ complete (approved)
 
-- Runs in their own IndexedDB object store with per-run versions (removes save conflicts between agent writes and human edits in another tab).
+See [PHASE_2_3_REPORT.md](PHASE_2_3_REPORT.md).
+
+- **Run store:** runs moved out of the workspace record into their own IndexedDB object store (database v2), one record per run with a storage-owned version (compare-and-swap), indexed by employee, status and start time. Workspace schema v7.
+- **Independence:** run updates never save the workspace; workspace saves never rewrite runs. A human edit no longer conflicts because an agent run changed.
+- **Migration:** runs embedded in older records move into the run store in one transaction with the rewritten record, after a backup, verified by reading them back.
+- **Export, import, backups:** both stores, read or replaced in one transaction; a file without run history is refused rather than wiping history.
+
+### 2.4 Controlled agent execution and tool orchestration — ✅ implemented, scripted and browser-verified (pending founder review)
+
+See [PHASE_2_4_REPORT.md](PHASE_2_4_REPORT.md).
+
+- **Plans:** typed execution plans on the run, validated (size, dependencies, cycles, tools), moved by a small state machine; the status is derived.
+- **Tool registry and gateway:** one typed registry; every call validated against its schema, checked against the plan, re-authorized, recorded.
+- **Approval floor:** agents always need the founder to create or assign tasks, change projects or close tasks.
+- **Limits:** central execution policy (plan size, tool calls, per-step failures) on top of per-employee turns, time, tokens and cost.
+- **Deliverables:** written from execution evidence; the employee's words labelled as such.
+- **Evaluation:** eight scripted scenarios with measured outcomes; a real-Chrome run of the milestone.
+
+### 2.5 Next (recommended)
+
 - Tune prompts on real transcripts across more models (the live test passes on `gemini-3.5-flash-lite`).
 - Streaming, more proposal tools (meetings, projects), per-model price tables, run-finished notifications.
 - A backend design spike: authentication, a secret manager, per-user authorization.
@@ -173,7 +192,7 @@ See [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
 
 ## Cross-cutting backlog
 
-- Multi-tab consistency — done for agent runs and saves in Phase 2.2; a per-run object store remains (2.3).
+- Multi-tab consistency — done for agent runs and saves (Phases 2.2 and 2.3).
 - Custom sprite sheets and tilesets replacing procedural textures (art pass towards the reference); Reception and Lounge rooms; sound design.
 - Internationalisation.
 - E2E tests (Playwright).

@@ -1,11 +1,18 @@
 import { err, ok, type Result } from '../result';
+import { validateRunHistory } from '../rules/runs';
 import { buildWorkspace, type WorkspaceRecords } from '../rules/workspaceIntegrity';
 import type { OfficeLayout } from '../types/office';
+import type { Run } from '../types/run';
 import type { WorkspaceState } from '../types/workspace';
-import { decodeWorkspaceRecords } from './decode';
+import { decodeRuns, decodeWorkspaceRecords } from './decode';
 import { SNAPSHOT_FORMAT } from './format';
 import { repairRecords, type RepairChange } from './repair';
-import { migrateWorkspace, SNAPSHOT_MIGRATIONS, type MigrationConfig } from './migrations';
+import {
+  migrateWorkspace,
+  SNAPSHOT_MIGRATIONS,
+  upgradeRunRecord,
+  type MigrationConfig,
+} from './migrations';
 
 export type SnapshotErrorKind =
   /** The text is not JSON at all. */
@@ -31,6 +38,13 @@ export interface SnapshotError {
 
 export interface RestoredWorkspace {
   readonly state: WorkspaceState;
+  /**
+   * The agent run history the document carries (Phase 2.3), validated against
+   * `state`: runs embedded in an older (v6) workspace, or the `runs` of a v7
+   * export. `null` when the document has none at all — a v7 database record,
+   * whose runs are in the run store. Never silently empty.
+   */
+  readonly runs: readonly Run[] | null;
   /** The schema version the data was written with. */
   readonly sourceVersion: number;
   /** True when at least one migration was applied to bring it up to date. */
@@ -61,6 +75,7 @@ export function parseSnapshotJson(json: string): Result<unknown, SnapshotError> 
 
 interface DecodedSnapshot {
   readonly records: WorkspaceRecords;
+  readonly runs: readonly Run[] | null;
   readonly sourceVersion: number;
   readonly migrated: boolean;
 }
@@ -99,7 +114,40 @@ function decodeSnapshot(
     return err(snapshotError(migrated.error.kind, migrated.error.message));
   }
 
-  const decoded = decodeWorkspaceRecords(migrated.value.workspace);
+  // Runs travel either inside the workspace (schema v6 and earlier) or beside it
+  // (v7 exports). They are lifted out here so no migration or decoder can drop them.
+  const payload = migrated.value.workspace as Record<string, unknown>;
+  const { runs: embedded, ...business } = payload;
+  const beside = envelope.runs;
+  if (embedded !== undefined && beside !== undefined) {
+    return err(
+      snapshotError('malformed', 'The file holds two different run histories.', [
+        'Runs are expected either inside "workspace" (older files) or beside it, not both.',
+      ]),
+    );
+  }
+  // Runs written before schema 8 gain the Phase 2.4 fields (explicitly, never by guessing).
+  const lifted = embedded ?? beside;
+  const rawRuns =
+    lifted !== undefined && schemaVersion < 8 && Array.isArray(lifted)
+      ? (lifted as unknown[]).map(upgradeRunRecord)
+      : lifted;
+  let runs: readonly Run[] | null = null;
+  if (rawRuns !== undefined) {
+    const decodedRuns = decodeRuns(rawRuns, embedded !== undefined ? 'workspace.runs' : 'runs');
+    if (!decodedRuns.ok) {
+      return err(
+        snapshotError(
+          'invalid_structure',
+          `The agent run history is damaged (${decodedRuns.error.length} problem${decodedRuns.error.length === 1 ? '' : 's'}).`,
+          decodedRuns.error.map((error) => error.message),
+        ),
+      );
+    }
+    runs = decodedRuns.value;
+  }
+
+  const decoded = decodeWorkspaceRecords(business);
   if (!decoded.ok) {
     return err(
       snapshotError(
@@ -111,6 +159,7 @@ function decodeSnapshot(
   }
   return ok({
     records: decoded.value,
+    runs,
     sourceVersion: schemaVersion,
     migrated: migrated.value.appliedFrom.length > 0,
   });
@@ -130,8 +179,21 @@ function build(
       ),
     );
   }
+  if (decoded.runs !== null) {
+    const problems = validateRunHistory(decoded.runs, built.value);
+    if (problems.length > 0) {
+      return err(
+        snapshotError(
+          'invalid_relationships',
+          `The agent run history does not match the workspace (${problems.length} problem${problems.length === 1 ? '' : 's'}).`,
+          problems.map((error) => error.message),
+        ),
+      );
+    }
+  }
   return ok({
     state: built.value,
+    runs: decoded.runs,
     sourceVersion: decoded.sourceVersion,
     migrated: decoded.migrated,
   });

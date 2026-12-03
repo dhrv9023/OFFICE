@@ -1,4 +1,5 @@
 import type { WorkspaceSnapshot } from '@/domain/snapshot/format';
+import type { Run } from '@/domain/types';
 
 export type StorageErrorKind =
   /** The browser has no usable IndexedDB (disabled, private mode, unsupported). */
@@ -46,9 +47,31 @@ export interface SaveOptions {
   readonly expectedRevision: number | null | 'any';
   /** Also delete all backups, in the same transaction (reset). */
   readonly clearBackups?: boolean;
+  /**
+   * Phase 2.3: replace the WHOLE run store with these runs (each at version 1), in
+   * the same transaction as the workspace record: migration, import and reset.
+   * Omitted = the run store is not touched.
+   */
+  readonly replaceRuns?: readonly Run[];
+}
+
+/** Which stored runs to read (Phase 2.3; served from the store's indexes). */
+export interface RunQuery {
+  readonly employeeId?: string;
+  readonly status?: string;
+  readonly ids?: readonly string[];
+}
+
+/** Counts reported to the founder (Settings → Storage). */
+export interface RunStoreStats {
+  readonly total: number;
+  readonly active: number;
 }
 
 export type BackupReason = 'pre-migration' | 'pre-repair' | 'pre-overwrite';
+
+/** One run as kept in the run store: the record plus its storage-owned version. */
+export type StoredRun = Run & { readonly version: number };
 
 export interface BackupRecord {
   readonly createdAt: string;
@@ -84,7 +107,50 @@ export interface StorageService {
   /** Keeps a copy of a record that is about to be replaced. Only the newest few are kept. */
   saveBackup(backup: BackupRecord): Promise<void>;
   listBackups(): Promise<BackupRecord[]>;
+
+  /* ── Agent runs (Phase 2.3): an independent store with a version per run ── */
+
+  /**
+   * Stored runs matching the query (all when omitted), oldest `startedAt` first,
+   * each with its `version`. UNTRUSTED: decode and validate before use.
+   */
+  loadRuns(query?: RunQuery): Promise<unknown[]>;
+  /**
+   * Compare-and-swap write of one run: `expectedVersion` is the version this
+   * writer last saw (`null` = the run must not exist yet). A mismatch rejects with
+   * `conflict` and writes nothing. Resolves with the new version. Never touches
+   * the workspace record.
+   */
+  putRun(run: Run, options: { expectedVersion: number | null }): Promise<number>;
+  /** Deletes one run if it is still at `expectedVersion` and has ended (history cap). */
+  deleteRun(id: string, options: { expectedVersion: number }): Promise<boolean>;
+  /** The workspace record and every stored run, read in ONE transaction (a consistent export). */
+  loadAll(): Promise<{ record: unknown; runs: unknown[] }>;
+  runStats(): Promise<RunStoreStats>;
   close(): void;
+}
+
+/** Statuses of runs that have not ended (kept in sync with the domain's active set). */
+export const ACTIVE_STORED_STATUSES: ReadonlySet<string> = new Set([
+  'preparing',
+  'running',
+  'waiting_for_approval',
+]);
+
+export function runConflictError(id: string, expected: number | null, actual: number | null) {
+  const describe = (version: number | null): string =>
+    version === null ? 'not saved' : `version ${version}`;
+  return new StorageError(
+    'conflict',
+    `Run ${id} changed since this tab last saw it (expected ${describe(expected)}, found ${describe(actual)}). Another tab may have written it; nothing was overwritten.`,
+  );
+}
+
+/** The version of a stored run, or null if it has none that can be trusted. */
+export function readVersion(record: unknown): number | null {
+  if (typeof record !== 'object' || record === null) return null;
+  const { version } = record as { version?: unknown };
+  return typeof version === 'number' && Number.isInteger(version) && version >= 1 ? version : null;
 }
 
 /** How many backups are retained. */

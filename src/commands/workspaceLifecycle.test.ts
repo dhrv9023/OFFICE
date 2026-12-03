@@ -16,7 +16,7 @@ import { StorageError, type StorageService } from '@/services/storage/types';
 import { INITIAL_APP_STATE, type AppState } from '@/stores/internal/appStore';
 import { selectEmployeeStatus, selectProjectProgress } from '@/stores/selectors';
 import { DEPT, EMP } from '@/test/factories';
-import { createTestClock, present, unwrap } from '@/test/harness';
+import { createTestClock, present, unwrap, createObservableRunCache } from '@/test/harness';
 import { createControlledStorage } from '@/test/storage';
 import { createCommands } from './createCommands';
 import { createWorkspaceLifecycle } from './workspaceLifecycle';
@@ -35,9 +35,12 @@ function createApp(storage: StorageService, options: { migrations?: MigrationCon
     },
   };
   const clock = createTestClock();
+  const runCache = createObservableRunCache();
 
   const lifecycle = createWorkspaceLifecycle({
     workspace: port,
+    runs: runCache.port,
+    subscribeRuns: runCache.subscribe,
     app: {
       getState: () => app,
       update: (patch) => {
@@ -57,13 +60,23 @@ function createApp(storage: StorageService, options: { migrations?: MigrationCon
     onWorkspaceReplaced,
     ...(options.migrations ? { migrations: options.migrations } : {}),
   });
-  const commands = createCommands({
+  const bound = createCommands({
     store: port,
+    runs: runCache.port,
     clock,
     ids: randomIdGenerator,
     isAvailable: () => app.phase.status === 'ready' && app.operation === null,
-  }).commands;
-  return { lifecycle, commands, workspace: () => workspace, app: () => app, onWorkspaceReplaced };
+  });
+  return {
+    lifecycle,
+    commands: bound.commands,
+    runRecorder: bound.runRecorder,
+    gatewayFor: bound.gatewayFor,
+    workspace: () => workspace,
+    runs: runCache.runs,
+    app: () => app,
+    onWorkspaceReplaced,
+  };
 }
 
 type App = ReturnType<typeof createApp>;
@@ -81,7 +94,7 @@ async function readyApp(storage: StorageService = createMemoryStorage()) {
 }
 
 const exportOf = (state: WorkspaceState) =>
-  serializeExport(createExport(state, '2026-05-01T12:00:00.000Z'));
+  serializeExport(createExport(state, [], '2026-05-01T12:00:00.000Z'));
 
 type ExportDocument = Record<string, unknown> & {
   workspace: Record<string, Record<string, unknown>[]>;
@@ -120,7 +133,8 @@ describe('startup', () => {
     const app = await readyApp(controlled.storage);
     expect(app.workspace()).toEqual(createSeedWorkspace());
     expect(controlled.saves).toHaveLength(1);
-    expect(controlled.saves[0]?.options).toEqual({ expectedRevision: null });
+    // Phase 2.3: the run store is initialised (empty) in the same transaction.
+    expect(controlled.saves[0]?.options).toEqual({ expectedRevision: null, replaceRuns: [] });
     expect(await controlled.storage.load()).toMatchObject({ revision: 1 });
   });
 
@@ -221,7 +235,7 @@ describe('unusable saved data', () => {
 
       expect(app.app().phase).toMatchObject({ status: 'recovery_required', reason });
       expect(app.commands.createProject(USER_ACTOR, { name: 'x' }).ok).toBe(false);
-      expect(app.lifecycle.exportWorkspace().ok).toBe(false);
+      expect((await app.lifecycle.exportWorkspace()).ok).toBe(false);
       expect(controlled.saves).toHaveLength(0);
       expect(await controlled.storage.load()).toEqual(before);
     },
@@ -454,7 +468,7 @@ describe('export', () => {
   it('produces a dated, human-readable file that restores to the same workspace', async () => {
     const app = await readyApp();
     addProject(app);
-    const download = unwrap(app.lifecycle.exportWorkspace());
+    const download = unwrap(await app.lifecycle.exportWorkspace());
     expect(download.filename).toMatch(/^project-hq-workspace-2026-02-01\.json$/);
     expect(download.contents).toContain(
       `\n  "schemaVersion": ${String(SNAPSHOT_SCHEMA_VERSION)},\n`,
@@ -465,9 +479,9 @@ describe('export', () => {
     expect(restored.state).toEqual(app.workspace());
   });
 
-  it('is unavailable before the workspace is loaded', () => {
+  it('is unavailable before the workspace is loaded', async () => {
     const app = createApp(createMemoryStorage());
-    expect(app.lifecycle.exportWorkspace()).toMatchObject({
+    expect(await app.lifecycle.exportWorkspace()).toMatchObject({
       ok: false,
       error: { kind: 'not_available' },
     });
@@ -544,10 +558,12 @@ describe('import', () => {
   it('explains how to open a file from a newer version', async () => {
     const app = await readyApp();
     const result = await app.lifecycle.importWorkspace(
-      JSON.stringify({ ...seedDocument(), schemaVersion: 7 }),
+      JSON.stringify({ ...seedDocument(), schemaVersion: SNAPSHOT_SCHEMA_VERSION + 1 }),
     );
     if (result.ok) throw new Error('expected failure');
-    expect(result.error.message).toMatch(/schema version 7.*Update Project HQ/);
+    expect(result.error.message).toMatch(
+      new RegExp(`schema version ${String(SNAPSHOT_SCHEMA_VERSION + 1)}.*Update Project HQ`),
+    );
   });
 
   it('keeps the current workspace when the imported one cannot be saved', async () => {
@@ -890,8 +906,13 @@ describe('legacy workspaces (saved before the Phase 1.4 project rules)', () => {
 
     const backups = await controlled.storage.listBackups();
     expect(backups).toEqual([
-      expect.objectContaining({ reason: 'pre-repair', payload: stored }) as unknown,
+      // Phase 2.3: a backup is the record plus the run store (complete and importable).
+      expect.objectContaining({
+        reason: 'pre-repair',
+        payload: { ...stored, runs: [] },
+      }) as unknown,
     ]);
+    // A v7 record carries no runs: the repair leaves the run store alone.
     expect(controlled.saves.at(-1)?.options).toEqual({ expectedRevision: stored.revision });
 
     const reloaded = createApp(controlled.storage);

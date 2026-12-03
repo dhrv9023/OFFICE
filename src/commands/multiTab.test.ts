@@ -1,230 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { defaultGrants } from '@/domain/rules/access';
-import { createSeedWorkspace, OFFICE_LAYOUT } from '@/domain/seed';
-import { USER_ACTOR, type ModelCall, type WorkspaceState } from '@/domain/types';
-import { createLocalCoordinationHub } from '@/runtime/coordination';
-import {
-  createProviderRegistry,
-  ProviderError,
-  type ModelProvider,
-  type ModelRequest,
-  type ModelResponse,
-  type ProviderCallContext,
-} from '@/runtime/provider';
-import { createAgentRuntime } from '@/runtime/runtime';
-import { randomIdGenerator } from '@/services/ids';
-import { createMemoryStorage } from '@/services/storage/memoryStorage';
-import type { StorageService } from '@/services/storage/types';
-import { INITIAL_APP_STATE, type AppState } from '@/stores/internal/appStore';
-import { DEPT, EMP } from '@/test/factories';
+import { USER_ACTOR, type Run, type WorkspaceState } from '@/domain/types';
+import { ProviderError, type ModelResponse } from '@/runtime/provider';
+import { EMP } from '@/test/factories';
 import { present, unwrap } from '@/test/harness';
-import { createCommands } from './createCommands';
-import { createWorkspaceLifecycle } from './workspaceLifecycle';
+import {
+  browser,
+  call,
+  company,
+  latestRun,
+  moveTask,
+  say,
+  tick,
+  tools,
+  type Step,
+  type Tab,
+  hang,
+  planned,
+} from '@/test/tabs';
 
 /*
- * Phase 2.2: several TABS of one browser. Each tab has its own workspace in
- * memory, lifecycle, autosaver, commands and agent runtime, exactly as in the
- * app; they share one storage (the disk) and one lock hub (the browser's locks).
- * A save in one tab is announced to the others, which sync from disk (the
- * BroadcastChannel in the app). The model is a scripted TEST DOUBLE; the real
- * two-tab browser test is scripts/browser/phase-2-2.mjs.
+ * Phase 2.2: several TABS of one browser (see src/test/tabs.ts). The real
+ * two-tab browser tests are scripts/browser/phase-2-2.mjs and phase-2-3.mjs.
  */
-
-type Step = (
-  request: ModelRequest,
-  context: ProviderCallContext,
-) => Promise<ModelResponse> | ModelResponse;
-let id = 0;
-const call = (name: string, args: Record<string, unknown> = {}): ModelCall => ({
-  id: `c${String(++id)}`,
-  name,
-  args,
-});
-const tools = (...calls: ModelCall[]): ModelResponse => ({
-  text: '',
-  calls,
-  usage: { inputTokens: 10, outputTokens: 5 },
-  stopReason: 'tool_calls',
-  raw: null,
-});
-const say = (text: string): ModelResponse => ({
-  text,
-  calls: [],
-  usage: { inputTokens: 10, outputTokens: 5 },
-  stopReason: 'end',
-  raw: null,
-});
-const hang: Step = (_request, context) =>
-  new Promise<ModelResponse>((_resolve, reject) => {
-    context.signal.addEventListener('abort', () => {
-      reject(new ProviderError('cancelled', 'aborted'));
-    });
-  });
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-/** One browser: a disk, a lock hub, and a script shared by every tab's model. */
-function browser() {
-  const disk: StorageService = createMemoryStorage();
-  const hub = createLocalCoordinationHub();
-  const script: Step[] = [];
-  const modelCalls: string[] = [];
-  const tabs: Tab[] = [];
-
-  async function openTab(name: string, options: { retryDelaysMs?: readonly number[] } = {}) {
-    let workspace: WorkspaceState = createSeedWorkspace();
-    let app: AppState = INITIAL_APP_STATE;
-    const listeners = new Set<() => void>();
-    const port = {
-      getState: () => workspace,
-      setState: (next: WorkspaceState) => {
-        workspace = next;
-        for (const listener of [...listeners]) listener();
-      },
-    };
-    const subscribe = (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    };
-    let tab: Tab | null = null;
-    const clock = { now: () => new Date().toISOString() };
-    const lifecycle = createWorkspaceLifecycle({
-      workspace: port,
-      app: {
-        getState: () => app,
-        update: (patch) => {
-          app = { ...app, ...patch };
-        },
-      },
-      storage: disk,
-      clock,
-      layout: OFFICE_LAYOUT,
-      createSeed: createSeedWorkspace,
-      subscribe,
-      // The BroadcastChannel: every other live tab syncs from disk.
-      onSaved: () => {
-        for (const other of tabs)
-          if (other !== tab && !other.closed) void other.lifecycle.syncFromDisk();
-      },
-    });
-    await lifecycle.initialize();
-    const bound = createCommands({
-      store: port,
-      clock,
-      ids: randomIdGenerator,
-      isAvailable: () => app.phase.status === 'ready' && app.operation === null,
-    });
-    const handle = hub.tab({
-      sync: async () => ['current', 'updated'].includes(await lifecycle.syncFromDisk()),
-      persisted: async () => {
-        await lifecycle.flush();
-        return app.save.state !== 'error';
-      },
-    });
-    const provider: ModelProvider = {
-      id: 'test-double',
-      label: 'Test double',
-      reportsCost: false,
-      checkReady: () => Promise.resolve({ ok: true }),
-      complete: (request, context) => {
-        modelCalls.push(name);
-        const next = script.shift();
-        return Promise.resolve(next ? next(request, context) : say('Done.'));
-      },
-    };
-    const runtime = createAgentRuntime({
-      gatewayFor: bound.gatewayFor,
-      readerFor: bound.readerFor,
-      configFor: (employeeId) => workspace.agentConfigs[employeeId],
-      providers: createProviderRegistry([provider]),
-      runs: bound.runRecorder,
-      onWorkspaceChange: subscribe,
-      clock,
-      canPersist: () => app.phase.status === 'ready' && app.save.state !== 'error',
-      coordination: handle.coordination,
-      retryDelaysMs: options.retryDelaysMs ?? [],
-    });
-    tab = {
-      name,
-      lifecycle,
-      runtime,
-      commands: bound.commands,
-      runRecorder: bound.runRecorder,
-      state: () => workspace,
-      app: () => app,
-      closed: false,
-      close() {
-        // Like a crash: the browser releases its locks; the page does nothing more.
-        // No clean-up runs: a crashed page writes nothing more. (Its model call
-        // never returns here, so its runtime stays silent.)
-        this.closed = true;
-        hub.crash(handle.id);
-      },
-    };
-    tabs.push(tab);
-    return tab;
-  }
-
-  /** Lets every live tab catch up (a tab hanging in a model call is not waited for). */
-  const settle = async () => {
-    for (let round = 0; round < 6; round++) {
-      await tick();
-      const live = tabs.filter((tab) => !tab.closed);
-      await Promise.race([Promise.all(live.map((tab) => tab.runtime.settled())), tick()]);
-      await Promise.all(live.map((tab) => tab.lifecycle.flush()));
-    }
-  };
-
-  return { disk, hub, script, modelCalls, openTab, settle };
-}
-
-interface Tab {
-  name: string;
-  lifecycle: ReturnType<typeof createWorkspaceLifecycle>;
-  runtime: ReturnType<typeof createAgentRuntime>;
-  commands: ReturnType<typeof createCommands>['commands'];
-  runRecorder: ReturnType<typeof createCommands>['runRecorder'];
-  state: () => WorkspaceState;
-  app: () => AppState;
-  closed: boolean;
-  close(): void;
-}
-
-/** Ryan may change his own tasks' status, but must ask first. */
-async function company(tab: Tab, askFirst = true) {
-  const project = unwrap(tab.commands.createProject(USER_ACTOR, { name: 'Website' }));
-  const task = unwrap(
-    tab.commands.createTask(USER_ACTOR, {
-      projectId: project.id,
-      departmentId: DEPT.frontend,
-      title: 'Build header',
-      assigneeId: EMP.ryan,
-    }),
-  );
-  unwrap(
-    tab.commands.updateAccessProfile(USER_ACTOR, {
-      employeeId: EMP.ryan,
-      status: 'active',
-      grants: defaultGrants({ departmentId: DEPT.frontend }).map((grant) =>
-        askFirst && grant.permission === 'task.change_status'
-          ? { ...grant, requiresApproval: true }
-          : grant,
-      ),
-    }),
-  );
-  unwrap(
-    tab.commands.updateAgentConfig(USER_ACTOR, {
-      employeeId: EMP.ryan,
-      patch: { provider: 'test-double', model: 'scripted' },
-    }),
-  );
-  await tab.lifecycle.flush();
-  return task.id;
-}
-const moveTask = (taskId: string) =>
-  call('propose_change_task_status', { taskId, status: 'in_progress', explanation: 'Starting.' });
-const latestRun = (tab: Tab) => present(tab.state().runs.at(-1));
 
 describe('two tabs, one workspace (Phase 2.2)', () => {
   it('shows a save in one tab in the other, and never adopts over unsaved work', async () => {
@@ -245,7 +42,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     const c = await b.openTab('B');
     const third = await b.openTab('C');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Started after approval.'),
     );
     const waiting = await a.runtime.start(EMP.ryan, 'Start the header.');
@@ -285,7 +82,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     await a.runtime.cancel(latestRun(a).id);
     expect((await first).ok).toBe(true);
     await b.settle();
-    expect(a.state().runs).toHaveLength(1);
+    expect(a.runs()).toHaveLength(1);
   });
 
   it('gives exactly one run when two tabs start the same employee at the same moment', async () => {
@@ -304,7 +101,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
       outcomes.filter((outcome) => !outcome.ok && outcome.error.code === 'run_conflict'),
     ).toHaveLength(1);
     expect(b.modelCalls).toHaveLength(1);
-    expect(a.state().runs).toHaveLength(1);
+    expect(a.runs()).toHaveLength(1);
   });
 
   it('takes over from a tab that crashes mid-call: the run is closed as interrupted, never re-run', async () => {
@@ -312,7 +109,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     const a = await b.openTab('A');
     const taskId = await company(a, false);
     const c = await b.openTab('B');
-    b.script.push(() => tools(moveTask(taskId)), hang);
+    b.script.push(() => planned(moveTask(taskId)), hang);
     void a.runtime.start(EMP.ryan, 'Work.');
     await b.settle();
     expect(latestRun(c).status).toBe('running');
@@ -352,7 +149,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     const a = await b.openTab('A');
     const taskId = await company(a);
     const c = await b.openTab('B');
-    b.script.push(() => tools(moveTask(taskId)));
+    b.script.push(() => planned(moveTask(taskId)));
     await a.runtime.start(EMP.ryan, 'Start.');
     await b.settle();
     const approval = present(c.state().approvals.find((item) => item.status === 'pending'));
@@ -372,6 +169,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     await company(a, false);
     const c = await b.openTab('B');
     // B misses A's announcement (as if its channel were down), then edits.
+    c.lifecycle.syncFromDisk = () => Promise.resolve('current');
     unwrap(a.commands.createProject(USER_ACTOR, { name: 'From A' }));
     await a.lifecycle.flush();
     unwrap(c.commands.createProject(USER_ACTOR, { name: 'From stale B' }));
@@ -382,14 +180,17 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     expect(JSON.stringify(onDisk)).not.toContain('From stale B');
   });
 
-  it('rebases a run-only conflict automatically, keeping both tabs’ work', async () => {
+  it('never conflicts a run write with another tab’s workspace edit (Phase 2.3: separate stores)', async () => {
     const b = browser();
     const a = await b.openTab('A');
     await company(a, false);
     const c = await b.openTab('B');
+    // B misses A's announcement: its workspace copy is stale.
+    c.lifecycle.syncFromDisk = () => Promise.resolve('current');
     unwrap(a.commands.createProject(USER_ACTOR, { name: 'From A' }));
     await a.lifecycle.flush();
-    // B (stale) records a run, which only B can own: no human decision is needed.
+    const revision = ((await b.disk.load()) as { revision: number }).revision;
+    // B records a run: it goes to the run store, untouched by the workspace revision.
     const runId = c.runRecorder.newId();
     unwrap(
       c.runRecorder.record({
@@ -413,13 +214,19 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
         result: '',
         error: null,
         transcript: [],
+        plan: null,
+        deliverable: null,
+        toolCalls: 0,
       }),
     );
     await c.lifecycle.flush();
     expect(c.app().save.state).toBe('saved');
-    const onDisk = JSON.stringify(await b.disk.load());
+    expect(c.app().runSave.state).toBe('saved');
+    const onDisk = JSON.stringify(await b.disk.loadAll());
     expect(onDisk).toContain('From A');
     expect(onDisk).toContain('Recorded by B');
+    // The run write did not touch the workspace record at all.
+    expect(((await b.disk.load()) as { revision: number }).revision).toBe(revision);
   });
 
   it('refuses "keep this version" when it would undo another tab’s agent activity', async () => {
@@ -428,7 +235,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
     const taskId = await company(a, false);
     const c = await b.openTab('B');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Done.'),
     );
     // B is stale (misses the announcement) and edits; A's agent works meanwhile.
@@ -443,7 +250,7 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
       state: 'error',
       message: expect.stringContaining('AI employee activity') as unknown,
     });
-    const onDisk = JSON.stringify(await b.disk.load());
+    const onDisk = JSON.stringify(await b.disk.loadAll());
     expect(onDisk).not.toContain('Stale edit');
     expect(onDisk).toContain('"status":"completed"');
   });
@@ -464,7 +271,7 @@ function deferred() {
   };
 }
 
-const recordedRun = (tab: Tab, fields: Partial<WorkspaceState['runs'][number]>) => {
+const recordedRun = (tab: Tab, fields: Partial<Run>) => {
   const now = new Date().toISOString();
   return {
     id: tab.runRecorder.newId(),
@@ -487,6 +294,9 @@ const recordedRun = (tab: Tab, fields: Partial<WorkspaceState['runs'][number]>) 
     result: '',
     error: null,
     transcript: [],
+    plan: null,
+    deliverable: null,
+    toolCalls: 0,
     ...fields,
   };
 };
@@ -498,14 +308,14 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const taskId = await company(a, false);
     const seenOnDisk: string[] = [];
     const diskRun = async () => {
-      const stored = (await b.disk.load()) as { workspace: WorkspaceState };
-      const run = stored.workspace.runs.at(-1);
+      // Phase 2.3: the run store, not the workspace record.
+      const run = ((await b.disk.loadRuns()) as Run[]).at(-1);
       return run ? `${run.status}:${String(run.transcript.length)}` : 'none';
     };
     b.script.push(
       async () => {
         seenOnDisk.push(await diskRun());
-        return tools(moveTask(taskId));
+        return planned(moveTask(taskId));
       },
       async () => {
         seenOnDisk.push(await diskRun());
@@ -544,7 +354,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     await b.settle();
     await recovered;
     expect(latestRun(late)).toMatchObject({ status: 'completed', result: 'Finished in A.' });
-    expect(late.state().runs).toHaveLength(1);
+    expect(late.runs()).toHaveLength(1);
     expect(b.modelCalls).toEqual(['A']);
   });
 
@@ -571,7 +381,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     expect(ended.ok && ended.run).toMatchObject({ status: 'completed', result: 'Back online.' });
     await b.settle();
     expect(latestRun(c).status).toBe('completed');
-    expect(c.state().runs).toHaveLength(1);
+    expect(c.runs()).toHaveLength(1);
   });
 
   it('an outage that outlasts the retries fails the run once and frees the employee for any tab', async () => {
@@ -593,7 +403,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     b.script.push(() => say('Second try.'));
     const next = await c.runtime.start(EMP.ryan, 'Again.');
     expect(next.ok && next.run.status).toBe('completed');
-    expect(c.state().runs).toHaveLength(2);
+    expect(c.runs()).toHaveLength(2);
   });
 
   it('ignores repeated resume events and repeated decision notices: one decision, one model call', async () => {
@@ -602,7 +412,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const taskId = await company(a);
     const c = await b.openTab('B');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Once.'),
     );
     await a.runtime.start(EMP.ryan, 'Start.');
@@ -637,7 +447,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const taskId = await company(a);
     const c = await b.openTab('B');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Resumed after the lock freed.'),
     );
     await a.runtime.start(EMP.ryan, 'Start.');
@@ -674,7 +484,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const a = await b.openTab('A');
     const taskId = await company(a);
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Picked up.'),
     );
     await a.runtime.start(EMP.ryan, 'Start.');
@@ -712,10 +522,12 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const draft = recordedRun(a, { instruction: 'Shared run' });
     unwrap(a.runRecorder.record(draft));
     await b.settle();
-    expect(c.state().runs.map((run) => run.id)).toContain(draft.id);
+    expect(c.runs().map((run) => run.id)).toContain(draft.id);
 
     // From now on B misses every announcement: its copy of the run goes stale.
     c.lifecycle.syncFromDisk = () => Promise.resolve('current');
+    const syncRuns = c.lifecycle.syncRuns.bind(c.lifecycle);
+    c.lifecycle.syncRuns = () => Promise.resolve(false);
     const note = (outcome: string) => ({
       at: new Date().toISOString(),
       kind: 'note' as const,
@@ -727,7 +539,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     });
     unwrap(
       a.runRecorder.record({
-        ...present(a.state().runs.find((run) => run.id === draft.id)),
+        ...present(a.runs().find((run) => run.id === draft.id)),
         status: 'running',
         steps: [note('written by the owner')],
       }),
@@ -735,17 +547,29 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     await a.lifecycle.flush();
     unwrap(
       c.runRecorder.record({
-        ...present(c.state().runs.find((run) => run.id === draft.id)),
+        ...present(c.runs().find((run) => run.id === draft.id)),
         status: 'running',
         steps: [note('written by a stale tab')],
       }),
     );
     await c.lifecycle.flush();
 
-    expect(c.app().save).toMatchObject({ state: 'error', kind: 'conflict' });
-    const onDisk = JSON.stringify(await b.disk.load());
+    // Refused by the run store's per-run version check (Phase 2.3), visibly.
+    expect(c.app().runSave).toMatchObject({ state: 'error', kind: 'conflict' });
+    expect(c.app().save.state).not.toBe('error'); // the workspace is unaffected
+    expect(c.lifecycle.isPersisted()).toBe(false); // so B's runtime stops using it
+    const onDisk = JSON.stringify(await b.disk.loadAll());
     expect(onDisk).toContain('written by the owner');
     expect(onDisk).not.toContain('written by a stale tab');
+    // Once B reads the run store again, the copy on disk wins: B's stale changes
+    // are dropped (never written) and its run saving recovers.
+    expect(await syncRuns({ employeeId: EMP.ryan })).toBe(true);
+    await c.lifecycle.flush();
+    expect(present(c.runs().find((run) => run.id === draft.id)).steps[0]?.outcome).toBe(
+      'written by the owner',
+    );
+    expect(c.app().runSave.state).toBe('saved');
+    expect(c.lifecycle.isPersisted()).toBe(true);
     releaseLock();
     await held;
   });
@@ -756,7 +580,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const taskId = await company(a);
     const c = await b.openTab('B');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () => say('Once.'),
     );
     await a.runtime.start(EMP.ryan, 'Start.');
@@ -772,8 +596,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     expect(c.app().save).toMatchObject({ state: 'error', kind: 'conflict' });
     expect(b.modelCalls).toHaveLength(2); // B never resumed from its stale copy
     const onDisk = (await b.disk.load()) as { workspace: WorkspaceState };
-    const disk = JSON.stringify(onDisk);
-    expect(disk).toContain('Once.');
+    expect(JSON.stringify(await b.disk.loadAll())).toContain('Once.');
     expect(
       (onDisk.workspace.executions as unknown as { status: string }[]).filter(
         (item) => item.status === 'succeeded',
@@ -788,7 +611,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const c = await b.openTab('B');
     b.script.push(
       () =>
-        tools(
+        planned(
           call('propose_change_task_status', {
             taskId,
             status: 'in_review',
@@ -811,7 +634,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     await b.settle();
     expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
     expect(outcomes.filter((outcome) => outcome.ok && outcome.repeated)).toHaveLength(1);
-    const runs = c.state().runs;
+    const runs = c.runs();
     const retries = runs.filter((run) => run.origin === 'retry');
     expect(retries).toHaveLength(1);
     expect(retries[0]).toMatchObject({ retryOf: executionId, status: 'completed' });
@@ -828,7 +651,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const taskId = await company(a);
     const c = await b.openTab('B');
     b.script.push(
-      () => tools(moveTask(taskId)),
+      () => planned(moveTask(taskId)),
       () =>
         tools(
           call('propose_change_task_status', { taskId, status: 'in_review', explanation: 'Next.' }),

@@ -6,11 +6,13 @@ import { Card, CardHeader } from '@/components/Card';
 import { StatusIndicator } from '@/components/StatusIndicator';
 import { RelativeTime } from '@/components/time';
 import { downloadTextFile } from '@/services/download';
-import { useAppStatus } from '@/stores/appStatus';
+import { useAppStatus, type AppState } from '@/stores/appStatus';
 
 export function StorageSettings() {
   const phase = useAppStatus((state) => state.phase);
   const save = useAppStatus((state) => state.save);
+  const runSave = useAppStatus((state) => state.runSave);
+  const runStore = useAppStatus((state) => state.runStore);
   const [retrying, setRetrying] = useState(false);
   const temporary = phase.status === 'ready' && phase.storage === 'memory';
 
@@ -67,11 +69,88 @@ export function StorageSettings() {
             <span className="text-sm text-muted">Changes are saved automatically.</span>
           )}
         </Row>
+        {temporary ? null : (
+          <>
+            <Row label="Run history">
+              <RunHistory status={runStore} refreshKey={`${save.state}:${runSave.state}`} />
+            </Row>
+            <Row label="Run saving">
+              {runSave.state === 'error' ? (
+                <span role="alert" className="text-sm text-danger sm:text-right">
+                  {runSave.message}
+                </span>
+              ) : runSave.state === 'saving' ? (
+                <StatusIndicator tone="secondary" label="Saving…" pulse />
+              ) : (
+                <span className="text-sm text-muted">
+                  Saved separately from the workspace, run by run.
+                </span>
+              )}
+            </Row>
+          </>
+        )}
         <Row label="Backups">
           <Backups refreshKey={save.state} />
         </Row>
       </dl>
     </Card>
+  );
+}
+
+/**
+ * Phase 2.3: agent runs live in their own store. What is on disk (counted there,
+ * not in this tab's memory), and any stored run that could not be read.
+ */
+function RunHistory({ status, refreshKey }: { status: AppState['runStore']; refreshKey: string }) {
+  const [stats, setStats] = useState<{ total: number; active: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void workspaceLifecycle.runStats().then((result) => {
+      if (live) setStats(result.ok ? result.value : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [refreshKey]);
+
+  if (status.state === 'unavailable') {
+    return (
+      <span role="alert" className="text-sm text-danger sm:text-right">
+        {status.message}
+      </span>
+    );
+  }
+  if (status.state === 'loading' || stats === null) {
+    return <span className="text-sm text-muted">Checking…</span>;
+  }
+  return (
+    <div className="flex flex-col gap-1 sm:items-end">
+      <span className="text-sm text-muted">
+        {String(stats.total)} run{stats.total === 1 ? '' : 's'} stored
+        {stats.active > 0 ? ` · ${String(stats.active)} in progress` : ''} · included in every
+        export and backup
+      </span>
+      {status.unreadable.length > 0 ? (
+        <>
+          <span role="alert" className="text-sm text-danger sm:text-right">
+            {String(status.unreadable.length)} stored run record
+            {status.unreadable.length === 1 ? '' : 's'} could not be read. They are kept untouched
+            and left out of exports; the recovery data has them exactly as stored.
+          </span>
+          <Button
+            size="sm"
+            icon={Download}
+            onClick={() => {
+              void workspaceLifecycle.exportRecoveryData().then((result) => {
+                if (result.ok) downloadTextFile(result.value.filename, result.value.contents);
+              });
+            }}
+          >
+            Download recovery data
+          </Button>
+        </>
+      ) : null}
+    </div>
   );
 }
 

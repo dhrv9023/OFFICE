@@ -475,13 +475,60 @@ A timestamp-based version was tried first. A flaky UI test exposed that two edit
 
 ## TD-89: Run-only conflict rebase with per-run compare-and-swap; runs stay in the workspace record
 
-**Decision**: On a save conflict, a tab whose only unsaved changes are runs adopts the disk copy and re-applies them, each only if the disk copy of that run is unchanged since this tab last saw it and the change passes `checkRunUpdate`. Runs remain inside the single workspace record (decided with the founder for Phase 2.2).
+**Superseded in Phase 2.3 by TD-91** (runs left the workspace record). **Decision (2.2)**: On a save conflict, a tab whose only unsaved changes are runs adopts the disk copy and re-applies them, each only if the disk copy of that run is unchanged since this tab last saw it and the change passes `checkRunUpdate`. Runs remain inside the single workspace record (decided with the founder for Phase 2.2).
 **Alternatives rejected**: _A separate run object store with per-run versions_ (removes most conflicts between agent writes and human edits, but needs database v2 and a migration; recorded as the next step). _Last-writer-wins merging_ (silently loses data).
 **Consequences**: While an agent is writing, a human edit saved in another tab within the same few milliseconds surfaces as an explicit save conflict (safe, occasionally noisy).
 
 ## TD-90: One retry run per failed action
 
 **Decision**: `retryAction` on an action that already has a retry run returns that run (`repeated: true`) instead of recording another; the action itself was already idempotent in the gateway (`retry:<execution>`).
+
+## TD-91: Agent runs in their own object store, in the same database (Phase 2.3)
+
+**Decision**: Runs move out of the workspace record into an IndexedDB object store `runs` (database version 2), one record per run keyed by ID, indexed by `employeeId`, `status` and `startedAt`. Each record carries a storage-owned `version`; every write is a compare-and-swap on it (`putRun`). Run writes never touch the workspace record and its revision; workspace saves never touch runs. The workspace snapshot schema becomes v7 (no runs). In memory, runs are a separate store (`stores/internal/runStore.ts`): a read model of the run store written only by the validated run recorder and by reads from disk, never a second source of truth.
+**Why the same database**: IndexedDB transactions can span object stores of one database. Migration, import and reset therefore replace the workspace record and the run store in ONE transaction (`save(..., { replaceRuns })`) — real atomicity — and exports read both in one transaction (`loadAll`).
+**Alternatives rejected**: _A second database_ (no cross-database transaction: migration and import would need a hand-made two-phase protocol). _One record per run but still inside the workspace revision_ (no independence). _Moving executions too_ (they are business history the pipeline checks; out of scope).
+**Supersedes**: TD-89's run-only rebase (no longer needed: workspace saves no longer contain runs).
+
+## TD-92: Write order instead of cross-store atomicity in normal operation
+
+**Decision**: In normal operation the workspace autosaver and the run persister are independent writers, so an action (workspace: execution record) and the run step that records it are NOT written atomically. Instead: (1) the run persister writes only after the workspace changes it refers to are on disk (`beforeWrite` flushes the autosaver; if the workspace cannot be saved, run writes wait); (2) every agent request ID starts with its run ID, so when a run is closed as `interrupted`, actions in the execution history that its saved steps do not list are added to it with their recorded outcome. A run step therefore never refers to an action that is not on disk, and every action a run submitted ends up listed on it. Nothing is ever re-run.
+**Alternatives rejected**: _One transaction for both on every action_ (re-couples run writes to workspace conflicts — the problem this phase removes). _Run first, action second_ (a crash would leave steps claiming actions that never happened).
+
+## TD-93: Run history is never lost silently
+
+**Decision**: (1) An older record's runs are migrated only after a `pre-migration` backup, in one transaction with the v7 record, then read back and compared; a mismatch stops start-up with an explicit error (the backup has everything). (2) A stored run that fails validation at load is left on disk untouched, excluded, and reported (Settings → Storage, with a recovery-data download); never deleted or rewritten. (3) Every backup is the record plus the run store. (4) An import file without a run history (a raw v7 record) is refused instead of wiping the history; a v7 file holding runs both inside and beside the workspace is refused as ambiguous. (5) An unreadable run store leaves the workspace usable; agents cannot start until it can be read.
+
+## TD-94: Disk wins for a refused stale run write
+
+**Decision**: When a tab's run write is refused by the version check, the tab keeps showing a run-saving error and does not retry that run. The next time it reads that run from disk (an announcement from the writer, or the lock holder's sync) the disk copy replaces the tab's stale copy and the error clears. A stale owner can therefore never overwrite newer run state, and never stays stuck.
+
+## TD-95: An approval floor for agents' business-impact changes (Phase 2.4)
+
+**Decision**: Whatever an employee's access settings say, an AI employee always needs the founder to create a task, assign or reassign one, change a project's details, or mark a task done or cancelled (`AGENT_APPROVAL_FLOOR`, applied in `authorize`, so it holds for every path into the pipeline). Other status moves and task edits keep following the founder's per-grant setting (Phase 1.8). Missing permissions still refuse first: approval never grants what a profile lacks. Decided with the founder ("fixed floor, routine moves free").
+**Alternatives rejected**: _Every change needs approval_ (agents could no longer make routine progress on their own work). _Only change default grants_ (existing employees would keep acting without the founder).
+
+## TD-96: The plan lives on its run; a small state machine, not a workflow engine
+
+**Decision**: An assignment's `ExecutionPlan` (objective; ≤8 steps with tools, dependencies, derived risk and approval, status, counters, action IDs, outcome) and its `Deliverable` are fields of the durable `Run` record. They inherit the Phase 2.3 run store's per-run versions, cross-tab sync, exports, backups and recovery with no new store. Steps follow `PLAN_STEP_TRANSITIONS` (pending → ready → running ⇄ awaiting_approval → completed | failed; pending/ready → skipped; any unfinished → cancelled); the plan's status is always derived from its steps; a stored plan can never be removed, replaced or moved backwards (`checkPlanUpdate`, checked against reachability so several moves in one model turn are one valid save).
+**Alternatives rejected**: _A separate plan store_ (cross-store consistency for no benefit). _Letting the model set statuses_ (progress claims must come from evidence).
+
+## TD-97: The model drives the plan only through runtime tools, and only the runtime decides
+
+**Decision**: Planning tools (`submit_plan`, `begin_step`, `complete_step`, `fail_step`, `skip_step`, `submit_report`) are registered tools with no permission and no business effect. On an assignment, business actions are accepted only inside a running step that lists the tool; reads are allowed any time. `complete_step` is recorded as **failed** if the step's last action did not succeed. One plan per run (no re-planning loops). Talk replies and retries keep their Phase 2.1 behaviour (no plan).
+**Alternatives rejected**: _Plan approval before execution_ (founder chose action-level approval only). _Free-form plans in text_ (unverifiable).
+
+## TD-98: One tool registry and one tool gateway
+
+**Decision**: `runtime/tools.ts` is the only source of tools: name, schema, category (read · action · plan), risk, permission, whether it changes business state, approval rule (never · policy · always) and output kind. Every call goes through the runtime's gateway: budget → registry (unknown names refused) → strict schema validation (`toolSchema.ts`: unknown keys, missing required, types, enums, nulls) → plan rules → the identity-bound reader or Phase 1.8 pipeline (current permissions re-checked on every call; the approval decision re-authorizes and dry-runs again) → output check → recorded step. Handlers are synchronous and in-memory, so no per-call timer could interrupt one; calls are bounded by count and runs by time instead (stated, not faked).
+
+## TD-99: Central execution limits
+
+**Decision**: `EXECUTION_POLICY` holds the hard limits the model cannot change: 8 plan steps, 6 tools per step, 40 tool calls per run, 3 refused or failed calls per step before the step fails, one plan per run, text sizes. Per-employee limits (model turns, time, tokens, cost) stay in `AgentConfig`. Reaching a limit ends the run as `failed` (`budget_exceeded`) with the reason, keeping all history; the model-turn limit used to end a run as "completed" and now does not.
+
+## TD-100: Deliverables are written from evidence
+
+**Decision**: When an assignment ends, the runtime writes its deliverable: the employee's narrative (summary, findings, recommendations, outstanding — labelled as their words) plus evidence derived from records: every action the run submitted (from the execution history by request-ID prefix, so actions saved just before a crash are included), its recorded outcome and the entities it touched, the completed and failed steps, and a status derived from the run's end, the plan and those outcomes (changes refused before the pipeline count as not achieved). Runs that end otherwise (failed, cancelled, interrupted, limits) get a runtime-written deliverable that says so.
 
 ## Risk register
 
@@ -500,7 +547,7 @@ Added with the isometric direction: **R15** depth-sorting artefacts with multi-t
 | R9  | Over-engineering the AI seam before requirements are known                    | Medium     | Low    | Keep `AgentService` minimal; revisit in Phase 2                                                |
 | R10 | Office feels "dead" with no autonomous behaviour (and fake work is forbidden) | Medium     | Medium | Ambient cosmetic animation, clear status visuals, honest UX copy                               |
 | R11 | Tailwind v4 / Phaser version quirks with Vite                                 | Low        | Low    | Pin versions at scaffold; fall back to Tailwind v3 if needed                                   |
-| R12 | Multiple tabs overwrite each other's data                                     | Low        | Medium | Mitigated in 2.2: revision CAS, per-run CAS, Web Locks, BroadcastChannel sync (TD-87–89)       |
+| R12 | Multiple tabs overwrite each other's data                                     | Low        | Medium | Mitigated in 2.2–2.3: revision CAS, run store with per-run versions, Web Locks (TD-87, 91–94)  |
 | R13 | Accessibility gap: a canvas is opaque to screen readers                       | Medium     | Medium | All office actions reachable via React roster/panels; canvas treated as enhancement            |
 | R14 | Bundle size (Phaser) harms load                                               | Medium     | Low    | Lazy chunk, manual chunking, size budget check                                                 |
 

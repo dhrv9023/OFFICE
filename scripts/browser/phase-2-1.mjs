@@ -35,6 +35,17 @@ const fc = (...calls) => ({
   ],
   usageMetadata: usage,
 });
+/**
+ * Phase 2.4: an assignment plans before it changes anything. A one-step plan
+ * listing `tool`, and beginning that step (sent in the same model turn).
+ */
+const planCalls = (tool) => [
+  [
+    'submit_plan',
+    { objective: 'Do the assignment.', steps: [{ id: 's1', title: 'Do it', tools: [tool] }] },
+  ],
+  ['begin_step', { step_id: 's1' }],
+];
 const text = (value) => ({
   candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: value }] } }],
   usageMetadata: usage,
@@ -130,8 +141,8 @@ const openAlex = async (button) => {
 };
 const installProbe = () =>
   page.evaluate(`(async () => {
-    const { getWorkspace } = await import('/src/stores/workspace.ts');
-    window.__phqRuns = () => getWorkspace().runs;
+    const { getRuns } = await import('/src/stores/runs.ts');
+    window.__phqRuns = () => getRuns();
   })()`);
 
 await page.send('Page.navigate', { url: `${origin}/` });
@@ -213,7 +224,7 @@ const projectId = await a.workspace(`Object.values(w.projects)[0].id`);
 queue.push(
   fc(['list_projects', {}]),
   fc(['list_project_tasks', { project_id: projectId }]),
-  fc([
+  fc(...planCalls('propose_create_task'), [
     'propose_create_task',
     {
       projectId,
@@ -225,7 +236,11 @@ queue.push(
   ]),
   (body) => {
     // The resumed call must carry the real approval outcome.
-    const last = body.contents.at(-1).parts[0].functionResponse.response.result;
+    // (Phase 2.4: the same turn also answers the planning calls; find the proposal's.)
+    const last = body.contents
+      .at(-1)
+      .parts.find((part) => part.functionResponse?.name === 'propose_create_task').functionResponse
+      .response.result;
     return text(
       last.status === 'succeeded'
         ? 'I reviewed Website relaunch and, after your approval, created "Write the homepage test plan" for QA.'
@@ -327,7 +342,7 @@ check(
 
 // ── 7. Approval after a reload: the new page resumes the run ────────────────
 queue.push(
-  fc([
+  fc(...planCalls('propose_create_task'), [
     'propose_create_task',
     {
       projectId,
@@ -373,7 +388,7 @@ check(
 
 // ── 9. Expiry: an overdue approval expires on start-up and ends its run ───────
 queue.push(
-  fc([
+  fc(...planCalls('propose_create_task'), [
     'propose_create_task',
     { projectId, departmentId: 'dept_qa', title: 'Expired idea', explanation: 'x' },
   ]),
@@ -426,13 +441,15 @@ const lastToolResult = seen
   .at(-1)
   .body.contents.at(-1).parts;
 check(
-  'with reads and task creation revoked: reads refused, proposal denied, nothing created',
-  JSON.stringify(restricted.steps) === JSON.stringify(['refused', 'refused', 'denied']) &&
+  // Phase 2.4: the change is refused before the pipeline (it needs a plan step,
+  // and a tool Alex no longer has cannot be in his plan) instead of denied by it.
+  'with reads and task creation revoked: reads refused, the proposal refused, nothing created',
+  JSON.stringify(restricted.steps) === JSON.stringify(['refused', 'refused', 'refused']) &&
     restricted.tasks === tasksBefore,
 );
 check(
-  'the model is told only "not available", not what exists',
-  JSON.stringify(lastToolResult).includes('denied') &&
+  'the model is told only "not available" / "refused", not what exists',
+  JSON.stringify(lastToolResult).includes('refused') &&
     !seen
       .slice(-3)
       .some((request) => JSON.stringify(request.body).includes('Design the new homepage')),
@@ -460,14 +477,15 @@ const everywhere = await page.evaluate(`(async () => {
     const open = indexedDB.open('project-hq');
     open.onsuccess = () => { const req = open.result.transaction(store).objectStore(store).getAll(); req.onsuccess = () => { resolve(JSON.stringify(req.result)); open.result.close(); }; };
   });
-  return [await dump('workspace'), await dump('backups'), JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.documentElement.outerHTML].join('|');
+  // Phase 2.3: the run store too.
+  return [await dump('workspace'), await dump('runs'), await dump('backups'), JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.documentElement.outerHTML].join('|');
 })()`);
 check(
-  'the API key is in no IndexedDB record, backup, local/session storage or page',
+  'the API key is in no IndexedDB record, run, backup, local/session storage or page',
   !everywhere.includes(KEY),
 );
 const exported = await page.evaluate(
-  `(async () => { const { workspaceLifecycle } = await import('/src/commands/index.ts'); const r = workspaceLifecycle.exportWorkspace(); return r.ok ? r.value.contents : ''; })()`,
+  `(async () => { const { workspaceLifecycle } = await import('/src/commands/index.ts'); const r = await workspaceLifecycle.exportWorkspace(); return r.ok ? r.value.contents : ''; })()`,
 );
 check(
   'the workspace export contains runs but no key',

@@ -382,6 +382,7 @@ describe('the acceptance scenario: a limited AI employee', () => {
       'cancel',
       'statusOf',
       'approvalFor',
+      'recordedFor',
     ]);
 
     // Bypassing the gateway and calling the commands directly changes nothing either.

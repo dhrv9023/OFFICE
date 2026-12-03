@@ -34,7 +34,6 @@ export function createSeedWorkspace(): WorkspaceState {
       executions: [],
       agentConfigs: SEED_EMPLOYEES.map((employee) => defaultAgentConfig(employee, SEED_TIMESTAMP)),
       messages: [],
-      runs: [],
       settings: DEFAULT_WORKSPACE_SETTINGS,
     },
     OFFICE_LAYOUT,

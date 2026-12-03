@@ -205,12 +205,13 @@ interface StorageService {
 
 Two implementations: `createIndexedDbStorage` (via `idb`) and `createMemoryStorage` (tests; proves the seam). Failures reject with a `StorageError` whose `kind` is `unavailable`, `open_failed`, `newer_version`, `blocked`, `read_failed`, `write_failed`, `quota_exceeded` or `conflict`. Only `services/storage/**` may import `idb` (lint-enforced).
 
-**IndexedDB schema** — database `project-hq`, database version 1:
+**IndexedDB schema** — database `project-hq`, database version 2 (version 1 until Phase 2.3):
 
-| Object store | Key                       | Contents                                                                                                                            |
-| ------------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `id` (always `"current"`) | `{ id, format, schemaVersion, savedAt, revision, workspace: { departments, employees, projects, tasks, activity, notifications } }` |
-| `backups`    | `id` (auto-increment)     | `{ id, createdAt, reason: 'pre-migration', payload }` — newest 3 kept                                                               |
+| Object store | Key                       | Contents                                                                                                                |
+| ------------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `workspace`  | `id` (always `"current"`) | `{ id, format, schemaVersion, savedAt, revision, workspace: { …business data, no runs since schema v7 } }`              |
+| `runs`       | `id` (run ID)             | `{ …Run, version }` — one record per agent run (Phase 2.3); indexes `employeeId`, `status`, `startedAt`                 |
+| `backups`    | `id` (auto-increment)     | `{ id, createdAt, reason: 'pre-migration' \| 'pre-repair' \| 'pre-overwrite', payload: record + runs }` — newest 3 kept |
 
 The workspace is one record because it is one value in memory: one write is atomic and there is no cross-store consistency to manage. Entities are stored as lists so duplicates stay detectable on load. The office layout is not stored (it is code), nor is any UI or Phaser state.
 
@@ -425,7 +426,7 @@ Every path that starts, resumes, retries, cancels or closes a run goes through t
 
 **Write-ahead.** Before every model call the owner waits until the run as it stands (status `running`, transcript so far) is on disk. A tab that dies during or right after a call therefore always leaves a run another tab can find and close; a model call never leaves no trace.
 
-**Persistence.** Unchanged since Phase 1.2: one workspace record with a storage-owned revision; a stale save is refused. Phase 2.2 adds, inside the autosaver's conflict path only:
+**Persistence (as of 2.2; see Phase 2.3 below for runs).** One workspace record with a storage-owned revision; a stale save is refused. Phase 2.2 added, inside the autosaver's conflict path only (the run-only rebase was removed in 2.3, when runs left the record):
 
 - **Run-only rebase.** If this tab's only unsaved changes are run records, the newer copy is loaded and those runs re-applied, then saved again (bounded to 3 attempts). Anything else still goes to the founder's explicit conflict choice (TD-66).
 - **Per-run compare-and-swap.** A run is re-applied only if the copy on disk equals the copy this tab last saw, and the change passes `checkRunUpdate` (lifecycle table, no reopening, append-only steps). A stale writer can never replace newer run state, with or without locks.
@@ -434,3 +435,50 @@ Every path that starts, resumes, retries, cancels or closes a run goes through t
 **Fallback.** Without Web Locks (very old browsers) locks are tab-local: one tab is fully correct; across tabs the revision check and per-run CAS still refuse stale writes, but two tabs could each call the model once for the same decision (the second one's writes are refused). Without `BroadcastChannel`, tabs catch up on focus/visibility and every 4 s while visible, and cancels can't be forwarded.
 
 Details, guarantees and limits: [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
+
+## Independent run persistence (Phase 2.3)
+
+```
+ IndexedDB "project-hq", database version 2
+ ├─ workspace  { id: 'current', schemaVersion: 7, revision, workspace: business data }   ← autosaver
+ ├─ runs       { ...Run, version }   indexes: employeeId · status · startedAt            ← run persister
+ └─ backups    { reason, payload: record + runs }
+```
+
+- **Two writers, no shared revision.** The workspace autosaver writes business data (revision-checked, unchanged since 1.2). The run persister (`services/storage/runPersister.ts`) writes runs one record at a time, each a compare-and-swap on its `version` (`putRun`). A run update never saves the workspace; a task or project edit never rewrites run history. Different runs never conflict with each other.
+- **Write order.** The run persister writes only after the workspace changes its runs refer to are on disk (TD-92). After a crash, the recovering tab lists actions the run submitted after its last saved step (request IDs start with the run ID).
+- **One transaction where it matters.** Migration, import and reset replace the workspace record and the run store together (`save(..., { replaceRuns })`); export and backups read both together (`loadAll`).
+- **In memory.** `stores/internal/runStore.ts` is this tab's view of the run store (read through `stores/runs.ts`), written only by the run recorder (validated: lifecycle table, append-only steps, employee and pending actions exist in the workspace) and by `workspaceLifecycle.syncRuns`, which reads newer versions written by other tabs. Screens that show runs subscribe to it, not to the workspace.
+- **Coordination (2.2, unchanged guarantees).** The employee lock holder syncs the workspace and that employee's runs (index `employeeId`) before acting. Tabs announce `runs` (IDs written) and `replaced` (import/reset) on the `BroadcastChannel`; other tabs read the records from IndexedDB. A refused stale run write is replaced by the disk copy on the next read (TD-94).
+- **Migration (v6 → v7).** On start-up, runs embedded in an older record are validated, the record is backed up, and runs + v7 record are written in one transaction, then read back and compared (TD-93).
+- **Failure isolation.** If the run store cannot be read, the workspace still loads and works; agents cannot start (`runStore: unavailable`). A stored run that fails validation is kept untouched, excluded and reported.
+
+Details: [PHASE_2_3_REPORT.md](PHASE_2_3_REPORT.md).
+
+## Controlled agent execution (Phase 2.4)
+
+```
+ Founder: "Review active projects and propose missing tasks"   (Instruct → a run with origin "instruction")
+   │
+   ▼  model turn ── tool calls ──▶ TOOL GATEWAY (runtime.ts handleCalls)
+                                   1 budget      EXECUTION_POLICY.maxToolCalls
+                                   2 registry    runtime/tools.ts (unknown → refused)
+                                   3 schema      runtime/toolSchema.ts (strict)
+                                   4 plan rules  domain/rules/plans.ts
+                                      plan tools ─▶ submit_plan / begin / complete / fail / skip / report
+                                      read       ─▶ readerFor(employee)  (permission re-checked)
+                                      action     ─▶ only in a running step listing the tool
+                                                   ─▶ gatewayFor(employee) ─▶ Phase 1.8 pipeline
+                                                      (permission → approval floor/policy → dry run → command)
+                                   5 output check, recorded step, plan counters
+   ▼
+ Run record (run store): plan · steps · toolCalls · deliverable (from evidence)
+```
+
+- **Plans** are on the run (TD-96): validated when submitted (≤8 steps, unique IDs, dependencies exist, no cycles, only registered tools the employee holds), then moved only by the runtime along a fixed table; the plan's status is derived.
+- **Changes** on an assignment happen only inside a running step that lists their tool (TD-97), and always through the Phase 1.8 pipeline. Agents always need the founder for task creation, assignment, project changes and closing tasks (TD-95).
+- **Approvals** are Phase 1.8's: bound to the exact action and arguments, the target's content version, the requesting employee and run (request ID); re-authorized and dry-run at decision time; idempotent; never decidable by an agent.
+- **Limits** are central (TD-99). **Deliverables** are written from evidence (TD-100).
+- **Persistence:** schema v8 / database v3 add `plan`, `deliverable` and `toolCalls` to runs (older runs upgraded explicitly; older builds refuse the newer database rather than drop plans).
+
+Details: [PHASE_2_4_REPORT.md](PHASE_2_4_REPORT.md).

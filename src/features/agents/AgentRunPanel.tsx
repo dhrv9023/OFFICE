@@ -14,6 +14,7 @@ import { agentReadiness } from './readiness';
 import { RunCard } from './RunCard';
 import { useProviders, usesGeminiKey } from './useProviders';
 import { useProviderStatus } from './useProviderStatus';
+import { useRuns } from '@/stores/runs';
 
 const HISTORY = 6;
 
@@ -35,7 +36,7 @@ export function AgentRunPanel({
 }) {
   const { employee, department } = member;
   const workspace = useWorkspace((state) => state);
-  const runs = useWorkspace((state) => state.runs);
+  const runs = useRuns((all) => all);
   const { state: service } = useProviderStatus();
   const [instruction, setInstruction] = useState('');
   const [starting, setStarting] = useState(false);

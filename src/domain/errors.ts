@@ -28,7 +28,11 @@ export type ConflictReason =
   /** The same request ID was used for a different action. */
   | 'idempotency_conflict'
   /** A run record change that its lifecycle does not allow (Phase 2.1). */
-  | 'run_transition';
+  | 'run_transition'
+  /** A plan step change its lifecycle does not allow (Phase 2.4). */
+  | 'step_transition'
+  /** A plan change that would rewrite or remove a submitted plan (Phase 2.4). */
+  | 'plan_update';
 
 /**
  * Every way a business operation can be rejected. `code` discriminates the union;

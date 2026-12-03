@@ -205,7 +205,7 @@ function defineLiveSuite(title: string, enabled: boolean, target: LiveTarget) {
       expect(approval?.action.type).toBe('createTask');
       unwrap(h.commands.approveRequest(USER_ACTOR, { approvalId: approval?.id ?? 'apr_x' }));
       await runtime.settled();
-      const run = h.state().runs.find((item) => item.id === started.run.id);
+      const run = h.runs().find((item) => item.id === started.run.id);
       console.log(
         '[live] final:',
         run?.status,

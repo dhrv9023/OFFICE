@@ -2,7 +2,17 @@ import type { WorkspaceSnapshot } from '@/domain/snapshot/format';
 import { createMemoryStorage } from '@/services/storage/memoryStorage';
 import type { SaveOptions, StorageService } from '@/services/storage/types';
 
-type Method = 'open' | 'load' | 'save' | 'saveBackup' | 'clear' | 'listBackups';
+type Method =
+  | 'open'
+  | 'load'
+  | 'save'
+  | 'saveBackup'
+  | 'clear'
+  | 'listBackups'
+  | 'loadRuns'
+  | 'putRun'
+  | 'deleteRun'
+  | 'loadAll';
 
 export interface ControlledStorage {
   readonly storage: StorageService;
@@ -52,6 +62,11 @@ export function createControlledStorage(
     clear: () => guard('clear', () => base.clear()),
     saveBackup: (backup) => guard('saveBackup', () => base.saveBackup(backup)),
     listBackups: () => guard('listBackups', () => base.listBackups()),
+    loadRuns: (query) => guard('loadRuns', () => base.loadRuns(query)),
+    putRun: (run, options) => guard('putRun', () => base.putRun(run, options)),
+    deleteRun: (id, options) => guard('deleteRun', () => base.deleteRun(id, options)),
+    loadAll: () => guard('loadAll', () => base.loadAll()),
+    runStats: () => base.runStats(),
     close: () => {
       base.close();
     },

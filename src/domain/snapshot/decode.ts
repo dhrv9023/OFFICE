@@ -28,6 +28,12 @@ import {
   type ModelMessage,
   type Run,
   type RunStep,
+  PLAN_STEP_STATUSES,
+  DELIVERABLE_STATUSES,
+  type PlanStep,
+  type ExecutionPlan,
+  type Deliverable,
+  type DeliverableAction,
 } from '../types/run';
 import type { WorkspaceSettings } from '../types/settings';
 import type { ActorId } from '../types/actor';
@@ -392,6 +398,60 @@ const transcriptEntry: Decoder<ModelMessage> = (value, path, issues) => {
   return fail(issues, path, 'must be a user, assistant or tool turn');
 };
 
+/* Phase 2.4: plans and deliverables, kept on their run. */
+const planStep = shape<PlanStep>({
+  id: text,
+  title: text,
+  description: text,
+  expectedOutput: text,
+  tools: list(text),
+  dependsOn: list(text),
+  risk: oneOf(['read_only', 'business_change'] as const),
+  needsApproval: flag,
+  status: oneOf(PLAN_STEP_STATUSES),
+  toolCalls: count,
+  failures: count,
+  executionIds: list(id('execution')),
+  outcome: text,
+  startedAt: nullable(timestamp),
+  endedAt: nullable(timestamp),
+});
+
+const plan = shape<ExecutionPlan>({
+  objective: text,
+  steps: list(planStep),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+
+const deliverable = shape<Deliverable>({
+  objective: text,
+  summary: text,
+  findings: list(text),
+  recommendations: list(text),
+  outstanding: list(text),
+  completedSteps: list(
+    shape<Deliverable['completedSteps'][number]>({ stepId: text, title: text, outcome: text }),
+  ),
+  failedSteps: list(
+    shape<Deliverable['failedSteps'][number]>({ stepId: text, title: text, reason: text }),
+  ),
+  actions: list(
+    shape<DeliverableAction>({
+      executionId: id('execution'),
+      action: text,
+      summary: text,
+      status: oneOf(EXECUTION_STATUSES),
+      entityIds: list(text),
+      stepId: nullable(text),
+    }),
+  ),
+  entityIds: list(text),
+  status: oneOf(DELIVERABLE_STATUSES),
+  author: oneOf(['employee', 'runtime'] as const),
+  createdAt: timestamp,
+});
+
 const run = shape<Run>({
   id: id('run'),
   employeeId: id('employee'),
@@ -417,6 +477,9 @@ const run = shape<Run>({
   result: text,
   error: nullable(executionError),
   transcript: list(transcriptEntry),
+  plan: nullable(plan),
+  deliverable: nullable(deliverable),
+  toolCalls: count,
 });
 
 const settings = shape<WorkspaceSettings>({ approvalExpiryMinutes: finite });
@@ -434,9 +497,36 @@ const workspaceRecords = shape<WorkspaceRecords>({
   executions: list(execution),
   agentConfigs: list(agentConfig),
   messages: list(message),
-  runs: list(run),
   settings,
 });
+
+/**
+ * Decodes a list of run records (Phase 2.3: an export's `runs`, runs embedded in
+ * an older workspace record, or records read from the run store). On failure,
+ * returns every structural problem with its path (e.g. `runs[3].status`).
+ */
+export function decodeRuns(value: unknown, path = 'runs'): Result<Run[], DomainError[]> {
+  const issues: Issue[] = [];
+  const runs = list(run)(value, path, issues);
+  if (runs === INVALID) {
+    return err(
+      issues.map((issue) => validationError(issue.path, `${issue.path} ${issue.message}.`)),
+    );
+  }
+  return ok([...runs]);
+}
+
+/** Decodes one stored run record (the run store; unknown properties such as `version` dropped). */
+export function decodeRun(value: unknown, path = 'run'): Result<Run, DomainError[]> {
+  const issues: Issue[] = [];
+  const decoded = run(value, path, issues);
+  if (decoded === INVALID) {
+    return err(
+      issues.map((issue) => validationError(issue.path, `${issue.path} ${issue.message}.`)),
+    );
+  }
+  return ok(decoded);
+}
 
 /**
  * Decodes the `workspace` payload of a snapshot. On failure, returns EVERY

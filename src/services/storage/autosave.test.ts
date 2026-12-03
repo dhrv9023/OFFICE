@@ -67,7 +67,6 @@ async function setup() {
         executions: [],
         agentConfigs: [],
         messages: [],
-        runs: [],
         settings: { approvalExpiryMinutes: 1440 },
       },
     },

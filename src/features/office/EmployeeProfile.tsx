@@ -22,11 +22,18 @@ import { StatusIndicator } from '@/components/StatusIndicator';
 import { RelativeTime } from '@/components/time';
 import { OFFICE_LAYOUT } from '@/domain/seed';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
-import { isOpenMeeting, isTerminalStatus, type Task, type WorkspaceState } from '@/domain/types';
+import {
+  isOpenMeeting,
+  isTerminalRunStatus,
+  isTerminalStatus,
+  type Run,
+  type Task,
+  type WorkspaceState,
+} from '@/domain/types';
 import { formatDeadline, TASK_STATUS, WORK_STATUS } from '@/features/common/presentation';
 import { AgentConfigDialog } from '@/features/agents/AgentConfigDialog';
 import { AgentRunPanel } from '@/features/agents/AgentRunPanel';
-import { RUN_STATUS } from '@/features/agents/runPresentation';
+import { DELIVERABLE_STATUS, RUN_STATUS } from '@/features/agents/runPresentation';
 import { TalkPanel } from '@/features/agents/TalkPanel';
 import { AccessDialog } from '@/features/employees/AccessDialog';
 import { RenameEmployeeDialog } from '@/features/employees/RenameEmployeeDialog';
@@ -40,6 +47,7 @@ import { useTaskLink } from '@/features/tasks/taskLink';
 import { TaskFormDialog } from '@/features/tasks/TaskFormDialog';
 import type { EmployeeSummary } from '@/stores/selectors';
 import { Section } from './inspectorParts';
+import { useRuns } from '@/stores/runs';
 
 const MEETING_ROOM = OFFICE_LAYOUT.rooms.find((room) => room.kind === 'meeting');
 const RECENT_ACTIVITY = 5;
@@ -84,6 +92,13 @@ export function EmployeeProfile({
   const [dialog, setDialog] = useState<Dialog>(null);
   const [panel, setPanel] = useState<'talk' | 'work' | null>(null);
   const { employee, department, status } = member;
+  // Only this employee's latest run (a stored reference: no re-render for others' runs).
+  const latestRun = useRuns((all) => {
+    for (let index = all.length - 1; index >= 0; index -= 1) {
+      if (all[index]?.employeeId === employee.id) return all[index];
+    }
+    return undefined;
+  });
   const close = () => {
     setDialog(null);
   };
@@ -159,7 +174,6 @@ export function EmployeeProfile({
     );
   }
   const config = workspace.agentConfigs[employee.id];
-  const latestRun = [...workspace.runs].reverse().find((run) => run.employeeId === employee.id);
 
   const { focus } = view;
   return (
@@ -294,6 +308,7 @@ export function EmployeeProfile({
           {config?.provider ? `${config.provider} · ${config.model}` : 'No AI provider configured.'}
           {latestRun ? <> · Last run: {RUN_STATUS[latestRun.status].label.toLowerCase()}</> : null}
         </p>
+        {latestRun?.origin === 'instruction' ? <AssignmentSummary run={latestRun} /> : null}
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Button
             icon={Bot}
@@ -464,5 +479,42 @@ function ActivityList({ activity }: { activity: WorkspaceState['activity'] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * The latest assignment at a glance (Phase 2.4): what it was, how its plan
+ * stands (counted from the recorded steps), and its deliverable's status. The
+ * full plan and evidence are in the Instruct panel.
+ */
+function AssignmentSummary({ run }: { run: Run }) {
+  const steps = run.plan?.steps ?? [];
+  const count = (...statuses: string[]) =>
+    steps.filter((step) => statuses.includes(step.status)).length;
+  const done = count('completed');
+  const failed = count('failed');
+  const open = count('pending', 'ready', 'running', 'awaiting_approval');
+  const deliverable = run.deliverable ? DELIVERABLE_STATUS[run.deliverable.status] : null;
+  return (
+    <div
+      className="mt-2 rounded-md bg-surface-raised px-2.5 py-2 text-xs"
+      aria-label="Latest assignment"
+    >
+      <p className="truncate font-medium" title={run.instruction}>
+        {isTerminalRunStatus(run.status) ? 'Latest assignment' : 'Current assignment'}:{' '}
+        {run.instruction}
+      </p>
+      <p className="mt-0.5 text-muted">
+        {steps.length === 0
+          ? 'No plan.'
+          : `Plan: ${String(done)} completed · ${String(open)} pending · ${String(failed)} failed`}
+        {deliverable ? (
+          <>
+            {' · '}
+            <Badge tone={deliverable.tone}>{deliverable.label}</Badge>
+          </>
+        ) : null}
+      </p>
+    </div>
   );
 }

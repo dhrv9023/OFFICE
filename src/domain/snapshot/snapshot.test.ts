@@ -57,7 +57,7 @@ const entity = (raw: RawSnapshot, list: string, index: number): Entity =>
 describe('export format', () => {
   it('contains the schema version, timestamp, metadata and every entity', () => {
     const state = busyWorkspace();
-    const exported = createExport(state, '2026-03-04T23:59:00.000Z');
+    const exported = createExport(state, [], '2026-03-04T23:59:00.000Z');
     expect(exported).toMatchObject({
       format: SNAPSHOT_FORMAT,
       schemaVersion: SNAPSHOT_SCHEMA_VERSION,
@@ -71,7 +71,9 @@ describe('export format', () => {
         meetings: 0,
         activityEvents: state.activity.length,
         notifications: state.notifications.length,
+        runs: 0,
       },
+      runs: [], // Phase 2.3: beside the workspace, not inside it
     });
     expect(Object.keys(exported.workspace).sort()).toEqual(
       [
@@ -86,7 +88,6 @@ describe('export format', () => {
         'messages',
         'notifications',
         'projects',
-        'runs',
         'settings',
         'tasks',
       ].sort(),
@@ -94,7 +95,7 @@ describe('export format', () => {
   });
 
   it('is human-readable JSON with no UI or office state', () => {
-    const text = serializeExport(createExport(busyWorkspace(), '2026-03-04T10:00:00.000Z'));
+    const text = serializeExport(createExport(busyWorkspace(), [], '2026-03-04T10:00:00.000Z'));
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).toContain('\n  "format": "project-hq-workspace",\n');
     for (const forbidden of [
@@ -116,9 +117,14 @@ describe('export format', () => {
 describe('restoreWorkspace', () => {
   it('round-trips a workspace exactly', () => {
     const state = busyWorkspace();
-    const exported = roundTrip(createExport(state, '2026-03-04T10:00:00.000Z'));
+    const exported = roundTrip(createExport(state, [], '2026-03-04T10:00:00.000Z'));
     const restored = unwrap(restoreWorkspace(exported, OFFICE_LAYOUT));
-    expect(restored).toEqual({ state, sourceVersion: SNAPSHOT_SCHEMA_VERSION, migrated: false });
+    expect(restored).toEqual({
+      state,
+      runs: [],
+      sourceVersion: SNAPSHOT_SCHEMA_VERSION,
+      migrated: false,
+    });
   });
 
   it('round-trips the seed workspace', () => {

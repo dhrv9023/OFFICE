@@ -29,11 +29,25 @@ export type AppPhase =
     }
   | { readonly status: 'error'; readonly kind: StorageErrorKind; readonly message: string };
 
+/**
+ * The agent run store (Phase 2.3), separate from the workspace: the workspace can
+ * be fully usable while run history is unavailable (agents then cannot start).
+ */
+export type RunStoreStatus =
+  | { readonly state: 'loading' }
+  /** `unreadable`: IDs of stored runs that failed validation; left on disk untouched. */
+  | { readonly state: 'ready'; readonly unreadable: readonly string[] }
+  | { readonly state: 'unavailable'; readonly message: string };
+
 export interface AppState {
   readonly phase: AppPhase;
   /** Set while the whole workspace is being replaced; commands are held off meanwhile. */
   readonly operation: 'importing' | 'resetting' | 'repairing' | null;
+  /** The business workspace's autosave. */
   readonly save: SaveStatus;
+  /** Agent run writes (Phase 2.3), independent of `save`. */
+  readonly runSave: SaveStatus;
+  readonly runStore: RunStoreStatus;
 }
 
 /**
@@ -46,6 +60,8 @@ export const INITIAL_APP_STATE: AppState = {
   phase: { status: 'initializing' },
   operation: null,
   save: { state: 'idle' },
+  runSave: { state: 'idle' },
+  runStore: { state: 'loading' },
 };
 
 export function createAppStore(): AppStore {

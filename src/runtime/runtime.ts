@@ -14,7 +14,19 @@ import {
   type RunStep,
   type RunStepStatus,
   type ToolResult,
+  EXECUTION_POLICY,
+  type Deliverable,
+  type ExecutionPlan,
+  type PlanStep,
 } from '@/domain/types';
+import {
+  activeStep,
+  closePlan,
+  deliverableStatus,
+  moveStep,
+  validatePlanDraft,
+  type PlanToolInfo,
+} from '@/domain/rules/plans';
 import { createLocalCoordination, type RunCoordination } from './coordination';
 import { validateProposal } from './proposal';
 import {
@@ -23,7 +35,16 @@ import {
   type ModelResponse,
   type ProviderRegistry,
 } from './provider';
-import { actionKey, capForModel, classify, runRead, summarize, toolsFor } from './tools';
+import {
+  actionKey,
+  capForModel,
+  resolveTool,
+  runRead,
+  summarize,
+  toolsFor,
+  type PlanToolName,
+} from './tools';
+import { validateArguments } from './toolSchema';
 
 /*
  * The agent runtime (Phase 2.1): runs AI employees through capabilities it is
@@ -127,6 +148,14 @@ interface Live {
 
 class RecordFailure extends Error {}
 
+/** The employee's own words for a deliverable (unverified; evidence is added by the runtime). */
+interface Narrative {
+  readonly summary: string;
+  readonly findings: readonly string[];
+  readonly recommendations: readonly string[];
+  readonly outstanding: readonly string[];
+}
+
 /** Waits before retrying a busy provider (Phase 2.1). */
 export const PROVIDER_RETRY_DELAYS_MS: readonly number[] = [8_000, 20_000, 40_000];
 /** The longest single wait the runtime accepts from a provider's "retry after". */
@@ -156,6 +185,17 @@ const RUNTIME_RULES = [
   'To change anything, call a propose_* tool. The company checks every proposal: it may succeed, be denied, fail validation, or wait for the founder’s approval. You will be told the actual outcome.',
   'Never claim that something was done unless its outcome was "succeeded". If an action was denied, rejected or failed, say so plainly.',
   'When you are finished, reply with a short plain-text report for the founder: what you looked at, what you proposed, and the confirmed outcomes.',
+].join('\n');
+
+/** How assignments work (Phase 2.4): plan, then work step by step, then report. */
+const ASSIGNMENT_RULES = [
+  'This is an assignment. Work in this order:',
+  '1. You may read first to understand the situation.',
+  `2. Call submit_plan once: an objective and at most ${String(EXECUTION_POLICY.maxPlanSteps)} ordered steps, each listing the tools it will call and the steps it depends on. Use only tools you have.`,
+  '3. For each step: begin_step, call its tools, then complete_step with what it produced (or fail_step with the reason). Use skip_step, with a reason, for a step you will not do.',
+  '4. Changes (propose_*) are accepted only inside a running step that lists that tool. Many changes wait for the founder; you will be told the outcome.',
+  '5. Finish with submit_report: a summary, findings grounded in what you read, recommendations, and what is still outstanding. Report only confirmed outcomes.',
+  `Limits: at most ${String(EXECUTION_POLICY.maxToolCalls)} tool calls per assignment; a step fails after ${String(EXECUTION_POLICY.maxStepFailures)} refused or failed calls.`,
 ].join('\n');
 
 const NOT_RUN = {
@@ -245,21 +285,124 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
   };
 
   /** Moves a run to a terminal state (once), releasing the employee. */
+  /** Entity IDs an action touched: its target, and what it created ("Done: <id>"). */
+  const entitiesOf = (execution: { target: { id: string | null }; result: string }): string[] => {
+    const ids = [execution.target.id ?? '', /^Done: (\S+)$/.exec(execution.result)?.[1] ?? ''];
+    return [...new Set(ids.filter((value) => /^[a-z]+_[A-Za-z0-9-]+$/.test(value)))];
+  };
+
+  /**
+   * The deliverable of an assignment (Phase 2.4). The employee's words (if any)
+   * are kept as they are; everything that claims an outcome is taken from the
+   * execution history and the plan: which actions ran and how they ended, which
+   * steps were completed, failed or not done, and the overall status.
+   */
+  const buildDeliverable = (
+    run: Run,
+    status: RunStatus,
+    plan: ExecutionPlan | null,
+    narrative: Narrative | null,
+    now: string,
+  ): Deliverable => {
+    const stepOf = new Map(
+      (plan?.steps ?? []).flatMap((item) => item.executionIds.map((id) => [id, item.id] as const)),
+    );
+    const actions = deps
+      .gatewayFor(run.employeeId)
+      .recordedFor(`${run.id}:`)
+      .map((execution) => ({
+        executionId: execution.id,
+        action: execution.action.type,
+        summary: execution.summary,
+        status: execution.status,
+        entityIds: entitiesOf(execution),
+        stepId: stepOf.get(execution.id) ?? null,
+      }));
+    const steps = plan?.steps ?? [];
+    const notDone = steps
+      .filter((item) => item.status === 'skipped' || item.status === 'cancelled')
+      .map(
+        (item) =>
+          `${item.status === 'skipped' ? 'Skipped' : 'Not done'}: ${item.title} — ${item.outcome}`,
+      );
+    return {
+      objective: (plan?.objective ?? run.instruction).slice(0, EXECUTION_POLICY.objective),
+      summary: (
+        narrative?.summary ??
+        run.error?.message ??
+        'The run ended without a report from the employee.'
+      ).slice(0, EXECUTION_POLICY.reportText),
+      findings: narrative?.findings ?? [],
+      recommendations: narrative?.recommendations ?? [],
+      outstanding: [...(narrative?.outstanding ?? []), ...notDone]
+        .slice(0, EXECUTION_POLICY.reportItems)
+        .map((item) => item.slice(0, EXECUTION_POLICY.reportItem)),
+      completedSteps: steps
+        .filter((item) => item.status === 'completed')
+        .map((item) => ({ stepId: item.id, title: item.title, outcome: item.outcome })),
+      failedSteps: steps
+        .filter((item) => item.status === 'failed')
+        .map((item) => ({ stepId: item.id, title: item.title, reason: item.outcome })),
+      actions,
+      entityIds: [...new Set(actions.flatMap((action) => action.entityIds))],
+      status: deliverableStatus(
+        status,
+        plan,
+        actions,
+        // Change attempts refused before the pipeline (not in the plan, invalid
+        // arguments, not a tool the employee has): they count as not achieved.
+        run.steps.filter(
+          (item) =>
+            (item.kind === 'action' || item.name.startsWith('propose_')) &&
+            item.executionId === null &&
+            item.status === 'refused' &&
+            // Held behind an approval in the same turn: deferred, not refused.
+            item.outcome !== NOT_RUN.message,
+        ).length,
+      ),
+      author: narrative ? 'employee' : 'runtime',
+      createdAt: now,
+    };
+  };
+
+  /**
+   * Moves a run to a terminal state (once), releasing the employee. An
+   * assignment's unfinished steps are closed (skipped when the employee finished,
+   * cancelled otherwise) and its deliverable is written from the evidence.
+   */
   const finish = (
     runId: RunId,
     status: Extract<RunStatus, 'completed' | 'failed' | 'cancelled' | 'timed_out'>,
     extra: Partial<Run> = {},
+    narrative: Narrative | null = null,
   ): Run => {
     const run = must(runId);
     const live = [...active.values()].find((item) => item.runId === runId);
     try {
       if (isTerminalRunStatus(run.status)) return run;
       const activeMs = closeSegment(live, run);
+      const now = deps.clock.now();
+      const ending = { ...run, ...extra };
+      let assignment: Partial<Run> = {};
+      if (run.origin === 'instruction') {
+        const plan = ending.plan
+          ? closePlan(
+              ending.plan,
+              status === 'completed' ? 'skipped' : 'cancelled',
+              status === 'completed'
+                ? 'The employee finished without it.'
+                : 'The run ended before it.',
+              now,
+            )
+          : null;
+        assignment = { plan, deliverable: buildDeliverable(ending, status, plan, narrative, now) };
+      }
       return patch(runId, {
         ...extra,
+        ...assignment,
         status,
         activeMs,
-        endedAt: deps.clock.now(),
+        endedAt: now,
         pendingExecutionIds: [],
       });
     } finally {
@@ -343,62 +486,187 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       ? { status, result }
       : { status, error: error?.message ?? 'No reason was recorded.' };
 
-  /** Handles one turn's tool calls. Returns results and any actions now awaiting approval. */
-  function handleCalls(live: Live, run: Run, calls: readonly ModelCall[]) {
+  /** The tools an employee may plan with right now, and what each implies. */
+  const planTools = (permissions: readonly string[]): ReadonlyMap<string, PlanToolInfo> =>
+    new Map(
+      toolsFor(permissions).map((definition) => {
+        const tool = resolveTool(definition.name);
+        return [
+          definition.name,
+          {
+            changesBusinessState: tool?.changesBusinessState ?? false,
+            needsApproval: tool?.approval === 'always',
+          },
+        ] as const;
+      }),
+    );
+
+  /**
+   * The tool gateway (Phase 2.4): every call of one model turn, in order. Resolves
+   * the tool in the registry, validates its arguments, applies the plan rules,
+   * runs it through the identity-bound reader or gateway (which re-check current
+   * permissions and approval policy on every call), checks the output, and
+   * records what happened. Returns the results for the model, the founder's
+   * steps, the updated plan, and anything that ends or pauses the run.
+   */
+  function handleCalls(
+    live: Live,
+    run: Run,
+    calls: readonly ModelCall[],
+    permissions: readonly string[],
+  ) {
     const reader = deps.readerFor(live.employeeId);
     const gateway = deps.gatewayFor(live.employeeId);
     const results: ToolResult[] = [];
     const steps: RunStep[] = [];
     const pending: ExecutionId[] = [];
+    const now = deps.clock.now();
+    let plan = run.plan;
+    let toolCalls = run.toolCalls;
+    let report: Narrative | null = null;
+    let limit: string | null = null;
+    const planning = run.origin === 'instruction';
+
+    /** Updates the step being worked on (counts, actions, failure at the limit). */
+    const touchStep = (change: {
+      failed?: string;
+      executionId?: ExecutionId;
+      awaiting?: boolean;
+    }) => {
+      const active = activeStep(plan);
+      if (!plan || !active) return;
+      const failures = active.failures + (change.failed !== undefined ? 1 : 0);
+      const fields: { -readonly [K in keyof PlanStep]?: PlanStep[K] } = {
+        toolCalls: active.toolCalls + 1,
+        failures,
+        executionIds: change.executionId
+          ? [...active.executionIds, change.executionId]
+          : active.executionIds,
+      };
+      let to: PlanStep['status'] = active.status;
+      if (change.awaiting) to = 'awaiting_approval';
+      if (failures >= EXECUTION_POLICY.maxStepFailures && !change.awaiting) {
+        to = 'failed';
+        fields.outcome =
+          `Stopped after ${String(failures)} failed or refused calls. Last: ${change.failed ?? ''}`.slice(
+            0,
+            EXECUTION_POLICY.stepText,
+          );
+      }
+      const moved = moveStep(plan, active.id, to, fields, now);
+      if (moved.ok) plan = moved.value;
+    };
+
     for (const toolCall of calls) {
       const args = toolCall.args;
-      const kind = classify(toolCall.name);
       const respond = (content: unknown) => {
         results.push({ callId: toolCall.id, name: toolCall.name, content: capForModel(content) });
       };
+      const refuse = (message: string, error = 'refused') => {
+        respond({ status: 'refused', error, message });
+        steps.push(step('note', toolCall.name, summarize(args), message, 'refused'));
+      };
+      if (report || limit) {
+        respond({ status: 'not_run', message: 'Not run: the run is finishing.' });
+        continue;
+      }
       if (pending.length > 0) {
         respond(NOT_RUN);
         steps.push(step('note', toolCall.name, summarize(args), NOT_RUN.message, 'refused'));
         continue;
       }
-      if (kind.kind === 'unknown') {
-        respond({ error: 'unknown_tool', message: `There is no tool named "${toolCall.name}".` });
+      // 1. Budget: every call counts, refused or not.
+      if (toolCalls >= EXECUTION_POLICY.maxToolCalls) {
+        limit = `The run reached its limit of ${String(EXECUTION_POLICY.maxToolCalls)} tool calls.`;
+        respond({ status: 'not_run', error: 'limit_reached', message: limit });
+        continue;
+      }
+      toolCalls += 1;
+      // 2. Only registered tools exist.
+      const tool = resolveTool(toolCall.name);
+      if (!tool || (tool.category === 'plan' && !planning)) {
+        refuse(`There is no tool named "${toolCall.name}".`, 'unknown_tool');
+        touchStep({ failed: 'unknown tool' });
+        continue;
+      }
+      // 3. Arguments against the tool's schema, before anything runs.
+      const problems = validateArguments(tool.definition.parameters, args);
+      if (problems.length > 0) {
+        respond({ status: 'refused', error: 'invalid_arguments', problems });
         steps.push(
           step(
-            'note',
+            tool.category === 'read' ? 'read' : tool.category === 'action' ? 'action' : 'note',
             toolCall.name,
             summarize(args),
-            'The model called a tool that does not exist.',
+            `Invalid arguments: ${problems.join(' ')}`,
             'refused',
           ),
         );
+        touchStep({ failed: 'invalid arguments' });
         continue;
       }
-      if (kind.kind === 'read') {
-        const outcome = runRead(kind.tool, reader, args);
+
+      // 4a. Planning tools: the runtime's own bookkeeping.
+      if (tool.category === 'plan') {
+        const outcome = planCall(tool.name, args, plan, permissions, now, live.employeeId);
+        if (!outcome.ok) {
+          respond({ status: 'refused', error: 'plan_rule', problems: outcome.problems });
+          steps.push(
+            step('note', tool.name, summarize(args), outcome.problems.join(' '), 'refused'),
+          );
+          continue;
+        }
+        plan = outcome.plan;
+        if (outcome.report) report = outcome.report;
+        respond({ status: 'ok', ...outcome.view });
+        // Accepted bookkeeping is recorded on the plan itself (shown as plan
+        // progress), not as a separate step; refusals above are steps.
+        continue;
+      }
+
+      // 4b. Reads: any time (they change nothing), attributed to the running step.
+      if (tool.category === 'read') {
+        const outcome = runRead(tool, reader, args);
         if (outcome.ok) {
           respond({ untrusted_data: outcome.data });
           steps.push(step('read', toolCall.name, summarize(args), summarize(outcome.data), 'ok'));
+          touchStep({});
         } else {
           respond(outcome.modelError);
           steps.push(
             step('read', toolCall.name, summarize(args), outcome.founderReason, 'refused'),
           );
+          touchStep({ failed: outcome.founderReason });
         }
         continue;
       }
-      // An action proposal: structure first, then the gateway decides.
-      const input = kind.tool.input(args);
+
+      // 4c. Business actions: on an assignment, only inside a running step that lists the tool.
+      if (planning) {
+        const active = activeStep(plan);
+        if (!plan || active?.status !== 'running' || !active.tools.includes(tool.definition.name)) {
+          const message = !plan
+            ? 'Submit a plan (submit_plan) before proposing changes.'
+            : !active
+              ? 'Begin the plan step this change belongs to (begin_step) first.'
+              : `Step "${active.id}" does not list ${tool.definition.name}; changes happen only in a step that lists their tool.`;
+          refuse(message, 'not_in_plan');
+          touchStep({ failed: message });
+          continue;
+        }
+      }
+      const input = tool.input(args);
       const checked = validateProposal({
-        requestId: `${run.id}:${actionKey(kind.tool.action, input)}`,
-        action: { type: kind.tool.action, input },
+        requestId: `${run.id}:${actionKey(tool.action, input)}`,
+        action: { type: tool.action, input },
         target: null,
         explanation: typeof args.explanation === 'string' ? args.explanation : '',
         reasoning: null,
       });
       if (!checked.ok) {
         respond({ status: 'refused', error: checked.reason });
-        steps.push(step('action', kind.tool.action, summarize(input), checked.reason, 'refused'));
+        steps.push(step('action', tool.action, summarize(input), checked.reason, 'refused'));
+        touchStep({ failed: checked.reason });
         continue;
       }
       const outcome = gateway.request(
@@ -407,9 +675,8 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       );
       if (!outcome.ok) {
         respond({ status: 'refused', error: outcome.error.message });
-        steps.push(
-          step('action', kind.tool.action, summarize(input), outcome.error.message, 'refused'),
-        );
+        steps.push(step('action', tool.action, summarize(input), outcome.error.message, 'refused'));
+        touchStep({ failed: outcome.error.message });
         continue;
       }
       const { execution, duplicate } = outcome.value;
@@ -421,16 +688,22 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
           executionId: execution.id,
           message: 'Waiting for the founder’s decision. You will be told the outcome.',
         });
+        touchStep({ executionId: execution.id, awaiting: true });
       } else {
         respond({
           ...outcomeContent(execution.status, execution.result, execution.error),
           executionId: execution.id,
         });
+        touchStep(
+          execution.status === 'succeeded'
+            ? { executionId: execution.id }
+            : { executionId: execution.id, failed: execution.error?.message ?? execution.status },
+        );
       }
       steps.push(
         step(
           'action',
-          kind.tool.action,
+          tool.action,
           execution.summary,
           `${execution.status === 'succeeded' ? execution.result : execution.status === 'awaiting_approval' ? 'Waiting for the founder' : (execution.error?.message ?? execution.status)}${repeat}`,
           execution.status,
@@ -438,15 +711,164 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
         ),
       );
     }
-    return { results, steps, pending };
+    return { results, steps, pending, plan, toolCalls, report, limit };
+  }
+
+  type PlanCallOutcome =
+    | {
+        ok: true;
+        plan: ExecutionPlan | null;
+        view: Record<string, unknown>;
+        summary: string;
+        note: string;
+        report?: Narrative;
+      }
+    | { ok: false; problems: string[] };
+
+  /** The planning tools. Every rule lives in domain/rules/plans.ts; this only applies them. */
+  function planCall(
+    name: PlanToolName,
+    args: Readonly<Record<string, unknown>>,
+    plan: ExecutionPlan | null,
+    permissions: readonly string[],
+    now: string,
+    employeeId: EmployeeId,
+  ): PlanCallOutcome {
+    const no = (...problems: string[]): PlanCallOutcome => ({ ok: false, problems });
+    const stepView = (current: ExecutionPlan) =>
+      current.steps.map((item) => ({ id: item.id, status: item.status }));
+    const stepId = typeof args.step_id === 'string' ? args.step_id : '';
+    const moved = (
+      current: ExecutionPlan,
+      to: PlanStep['status'],
+      fields: Partial<PlanStep>,
+      note: string,
+    ): PlanCallOutcome => {
+      const result = moveStep(current, stepId, to, fields, now);
+      if (!result.ok) return no(result.error.message);
+      return {
+        ok: true,
+        plan: result.value,
+        view: { steps: stepView(result.value) },
+        summary: stepId,
+        note,
+      };
+    };
+    const text = (key: string, max: number = EXECUTION_POLICY.stepText) => {
+      const value = args[key];
+      return typeof value === 'string' ? value.trim().slice(0, max) : '';
+    };
+    switch (name) {
+      case 'submit_plan': {
+        if (plan) return no('A plan was already submitted for this run; work through it.');
+        const checked = validatePlanDraft(args, planTools(permissions), now);
+        if (!checked.ok) return no(...checked.error);
+        return {
+          ok: true,
+          plan: checked.value,
+          view: { accepted: true, steps: stepView(checked.value) },
+          summary: checked.value.objective.slice(0, 160),
+          note: `Plan accepted: ${String(checked.value.steps.length)} step${checked.value.steps.length === 1 ? '' : 's'}.`,
+        };
+      }
+      case 'begin_step': {
+        if (!plan) return no('Submit a plan first.');
+        const busyStep = activeStep(plan);
+        if (busyStep)
+          return no(
+            `Step "${busyStep.id}" is still ${busyStep.status.replace('_', ' ')}; finish it first.`,
+          );
+        const target = plan.steps.find((item) => item.id === stepId);
+        if (target?.status === 'pending') {
+          return no(
+            `Step "${stepId}" depends on steps that are not finished: ${target.dependsOn.join(', ')}.`,
+          );
+        }
+        return moved(plan, 'running', {}, `Began “${target?.title ?? stepId}”.`);
+      }
+      case 'complete_step': {
+        if (!plan) return no('Submit a plan first.');
+        const target = plan.steps.find((item) => item.id === stepId);
+        if (target?.status === 'awaiting_approval')
+          return no(`Step "${stepId}" is waiting for the founder.`);
+        if (target?.status !== 'running') return no(`Step "${stepId}" is not running.`);
+        // Evidence decides, not the claim: a step whose last action did not succeed failed.
+        const last = target.executionIds.at(-1);
+        const recorded = last ? deps.gatewayFor(employeeId).statusOf(last) : null;
+        if (last && recorded?.status !== 'succeeded') {
+          const reason = `Its last action ended ${recorded?.status.replace('_', ' ') ?? 'unrecorded'}${recorded?.error ? `: ${recorded.error.message}` : ''}.`;
+          return moved(
+            plan,
+            'failed',
+            { outcome: reason },
+            `Recorded as failed, not completed. ${reason}`,
+          );
+        }
+        return moved(
+          plan,
+          'completed',
+          { outcome: text('outcome') || 'Done.' },
+          `Completed: ${text('outcome', 160)}`,
+        );
+      }
+      case 'fail_step': {
+        if (!plan) return no('Submit a plan first.');
+        const target = plan.steps.find((item) => item.id === stepId);
+        if (target?.status !== 'running') return no(`Step "${stepId}" is not running.`);
+        return moved(
+          plan,
+          'failed',
+          { outcome: text('reason') || 'Failed.' },
+          `Failed: ${text('reason', 160)}`,
+        );
+      }
+      case 'skip_step': {
+        if (!plan) return no('Submit a plan first.');
+        const reason = text('reason');
+        if (!reason) return no('Say why the step is skipped.');
+        return moved(plan, 'skipped', { outcome: reason }, `Skipped: ${reason.slice(0, 160)}`);
+      }
+      case 'submit_report': {
+        const busyStep = activeStep(plan);
+        if (busyStep) {
+          return no(
+            `Step "${busyStep.id}" is still ${busyStep.status.replace('_', ' ')}; complete, fail or wait for it first.`,
+          );
+        }
+        const items = (key: string) =>
+          Array.isArray(args[key])
+            ? (args[key] as unknown[])
+                .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+                .slice(0, EXECUTION_POLICY.reportItems)
+                .map((item) => item.trim().slice(0, EXECUTION_POLICY.reportItem))
+            : [];
+        const summary = text('summary', EXECUTION_POLICY.reportText);
+        if (!summary) return no('The report needs a summary.');
+        return {
+          ok: true,
+          plan,
+          view: { accepted: true },
+          summary: summary.slice(0, 160),
+          note: 'Report submitted.',
+          report: {
+            summary,
+            findings: items('findings'),
+            recommendations: items('recommendations'),
+            outstanding: items('outstanding'),
+          },
+        };
+      }
+    }
   }
 
   function systemPrompt(
     profile: { name: string; role: string; department: string },
     config: AgentConfig,
+    planning: boolean,
   ) {
     return [
       RUNTIME_RULES,
+      planning ? ASSIGNMENT_RULES : '',
       `You are ${profile.name}, ${profile.role} in the ${profile.department} department.`,
       config.systemInstructions
         ? `Standing instructions from the founder:\n${config.systemInstructions}`
@@ -473,16 +895,12 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
           );
         }
         if (run.iterations >= config.maxIterations) {
-          return finish(live.runId, 'completed', {
-            steps: withSteps(run, [
-              step(
-                'note',
-                'iteration_limit',
-                '',
-                `Stopped at the limit of ${String(config.maxIterations)} model calls.`,
-                'ok',
-              ),
-            ]),
+          // Phase 2.4: a limit is not completion. The run stops with its reason and
+          // keeps everything it did (before: "completed").
+          const message = `Stopped at the limit of ${String(config.maxIterations)} model calls.`;
+          return finish(live.runId, 'failed', {
+            error: { code: 'budget_exceeded', message },
+            steps: withSteps(run, [step('note', 'iteration_limit', '', message, 'refused')]),
           });
         }
         if (!deps.canPersist()) {
@@ -521,9 +939,11 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
                     model: config.model,
                     maxOutputTokens: Math.min(8_192, config.maxTokens),
                   },
-                  system: systemPrompt(profile.value, config),
+                  system: systemPrompt(profile.value, config, run.origin === 'instruction'),
                   messages: run.transcript,
-                  tools: toolsFor(profile.value.access.permissions),
+                  tools: toolsFor(profile.value.access.permissions, {
+                    planning: run.origin === 'instruction',
+                  }),
                 },
                 { signal },
               ),
@@ -662,7 +1082,20 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
                   ),
             );
           }
-          return finish(live.runId, 'completed', { result, steps: withSteps(latest, steps) });
+          // On an assignment, a plain answer is the report (Phase 2.4).
+          return finish(
+            live.runId,
+            'completed',
+            { result, steps: withSteps(latest, steps) },
+            latest.origin === 'instruction'
+              ? {
+                  summary: result || 'No report.',
+                  findings: [],
+                  recommendations: [],
+                  outstanding: [],
+                }
+              : null,
+          );
         }
 
         // Saving may have stopped during the model call: submit nothing then.
@@ -673,7 +1106,12 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
             'Saving stopped working, so the run stopped. Nothing further was submitted.',
           );
         }
-        const handled = handleCalls(live, must(live.runId), response.calls);
+        const handled = handleCalls(
+          live,
+          must(live.runId),
+          response.calls,
+          profile.value.access.permissions,
+        );
         const afterCalls = must(live.runId);
         transcript = [...afterCalls.transcript, { role: 'tool', results: handled.results }];
         if (handled.pending.length > 0) {
@@ -685,13 +1123,36 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
             activeMs,
             transcript,
             steps: withSteps(afterCalls, handled.steps),
+            plan: handled.plan,
+            toolCalls: handled.toolCalls,
           });
           // Nobody executes a waiting run: whichever tab gets the lock after the
           // decision resumes it.
           release(live);
           return waiting;
         }
-        patch(live.runId, { transcript, steps: withSteps(afterCalls, handled.steps) });
+        const progressed = patch(live.runId, {
+          transcript,
+          steps: withSteps(afterCalls, handled.steps),
+          plan: handled.plan,
+          toolCalls: handled.toolCalls,
+        });
+        // The employee's report ends the assignment (Phase 2.4).
+        if (handled.report) {
+          return finish(
+            live.runId,
+            'completed',
+            { result: handled.report.summary.slice(0, RUN_LIMITS.result) },
+            handled.report,
+          );
+        }
+        // A hard limit ends it too, with its reason; nothing done is lost.
+        if (handled.limit) {
+          return finish(live.runId, 'failed', {
+            error: { code: 'budget_exceeded', message: handled.limit },
+            steps: withSteps(progressed, [step('note', 'limit', '', handled.limit, 'refused')]),
+          });
+        }
       }
     } catch (error) {
       return recordFailure(live, error);
@@ -815,6 +1276,9 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       result: '',
       error: null,
       transcript: [],
+      plan: null,
+      deliverable: null,
+      toolCalls: 0,
       ...fields,
     };
   };
@@ -852,7 +1316,7 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
    * interrupted, never re-run (its provider call may or may not have happened).
    */
   async function reconcile(employeeId: EmployeeId): Promise<void> {
-    if (!(await coordination.sync())) return;
+    if (!(await coordination.sync(employeeId))) return;
     const run = busy(employeeId);
     if (!run || executingHere(run)) return;
     if (run.status === 'waiting_for_approval') {
@@ -872,7 +1336,28 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       return;
     }
     try {
+      // Actions this run submitted after its last saved step (its tab died between
+      // saving the action and saving the step): listed now, with their recorded
+      // outcome, so the run shows everything it did. Nothing is re-run.
+      const listed = new Set(run.steps.map((item) => item.executionId));
+      const unlisted = deps
+        .gatewayFor(run.employeeId)
+        .recordedFor(`${run.id}:`)
+        .filter((execution) => !listed.has(execution.id))
+        .map((execution) =>
+          step(
+            execution.action.type === 'sendMessage' ? 'reply' : 'action',
+            execution.action.type,
+            execution.summary,
+            execution.status === 'succeeded'
+              ? 'Recorded after the last saved step (the tab stopped before noting it).'
+              : (execution.error?.message ?? execution.status.replace('_', ' ')),
+            execution.status,
+            execution.id,
+          ),
+        );
       finish(run.id, 'failed', {
+        steps: withSteps(run, unlisted),
         error: {
           code: 'interrupted',
           message:
@@ -1049,11 +1534,34 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
             },
       );
       const config = deps.configFor(live.employeeId);
+      // The plan step that waited moves on with the founder's decision (Phase 2.4):
+      // back to running; a refused, stale or failed action counts against the step.
+      let plan = run.plan;
+      const waitingStep = activeStep(plan);
+      if (plan && waitingStep?.status === 'awaiting_approval') {
+        const refused = decided.filter((item) => item.recorded?.status !== 'succeeded').length;
+        const failures = waitingStep.failures + refused;
+        const failed = failures >= EXECUTION_POLICY.maxStepFailures;
+        const moved = moveStep(
+          plan,
+          waitingStep.id,
+          failed ? 'failed' : 'running',
+          {
+            failures,
+            ...(failed
+              ? { outcome: 'Stopped: too many of its actions were refused or failed.' }
+              : {}),
+          },
+          deps.clock.now(),
+        );
+        if (moved.ok) plan = moved.value;
+      }
       const resumed = patch(live.runId, {
         status: 'running',
         pendingExecutionIds: [],
         transcript,
         steps: withSteps(run, notes),
+        plan,
       });
       const signal = openSegment(live, resumed, config);
       return await loop(live, signal);
@@ -1099,13 +1607,24 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
           },
         });
       }
+      // Said plainly before anything else: if runs cannot be kept (run history
+      // unreadable, saving failing), nothing starts (Phase 2.3).
+      if (!deps.canPersist()) {
+        return Promise.resolve({
+          ok: false,
+          error: {
+            code: 'persistence_unavailable',
+            message: 'Changes cannot be saved right now, so no work was started.',
+          },
+        });
+      }
       // Runs this tab already knows about: anything new after the wait was started
       // by another tab at the same moment, and this start yields to it.
       const known = new Set(deps.runs.list().map((run) => run.id));
       const attempt = coordination.tryExclusive(
         employeeId,
         async (): Promise<RunResult> => {
-          if (!(await coordination.sync())) return { ok: false, error: STALE };
+          if (!(await coordination.sync(employeeId))) return { ok: false, error: STALE };
           const concurrent = deps.runs
             .list()
             .find((run) => run.employeeId === employeeId && !known.has(run.id));
@@ -1198,7 +1717,7 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       const attempt = await coordination.tryExclusive(
         run.employeeId,
         async (): Promise<RunResult> => {
-          if (!(await coordination.sync())) return { ok: false, error: STALE };
+          if (!(await coordination.sync(run.employeeId))) return { ok: false, error: STALE };
           const fresh = current(runId);
           if (!fresh || isTerminalRunStatus(fresh.status)) {
             return {
@@ -1233,7 +1752,9 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
       const attempt = await coordination.tryExclusive(
         original.employeeId,
         async () => {
-          if (!(await coordination.sync())) return { ok: false as const, error: STALE };
+          if (!(await coordination.sync(original.employeeId))) {
+            return { ok: false as const, error: STALE };
+          }
           const result = retrySync(runId, executionId);
           await coordination.persisted();
           return result;
