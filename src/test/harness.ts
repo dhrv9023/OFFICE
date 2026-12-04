@@ -158,3 +158,18 @@ export function expectError<C extends DomainErrorCode>(
   expect(result.error.message.length).toBeGreaterThan(0);
   return result.error as Extract<DomainError, { code: C }>;
 }
+
+/**
+ * Phase 2.8: a workspace the lifecycle made live always has its own, claimed
+ * organization identity. Asserts that, and returns `expected` carrying that
+ * identity, so the rest can be compared exactly.
+ */
+export function inOrganizationOf<T extends { readonly organization: { readonly id: string } }>(
+  expected: T,
+  actual: { readonly organization: T['organization'] },
+): T {
+  if (actual.organization.id === 'org_unclaimed') {
+    throw new Error('expected the workspace to have a claimed organization identity');
+  }
+  return { ...expected, organization: actual.organization };
+}

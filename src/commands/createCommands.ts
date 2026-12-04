@@ -1,3 +1,5 @@
+import { localContext, type AuthorizationContext } from '@/domain/rules/authorization';
+import { checkChangeBoundary } from '@/domain/rules/tenancy';
 import type { Clock } from '@/domain/clock';
 import type { DomainResult } from '@/domain/errors';
 import type { ApprovalId, EmployeeId, ExecutionId, IdGenerator, RunId } from '@/domain/ids';
@@ -69,6 +71,12 @@ export interface CommandDependencies {
    * from touching a workspace that has not finished loading. Defaults to always.
    */
   readonly isAvailable?: () => boolean;
+  /**
+   * Phase 2.8: who is asking, for which organization. Defaults to the local
+   * context (the browser's operator; AI employees; the system). A server
+   * supplies a context built from a verified session and membership instead.
+   */
+  readonly resolveContext?: (actor: Actor, state: WorkspaceState) => AuthorizationContext;
 }
 
 /**
@@ -117,7 +125,22 @@ export function createCommands({
   ids,
   isAvailable,
   runs: runCache = createRunCache(),
+  resolveContext = localContext,
 }: CommandDependencies) {
+  /**
+   * Layer 5 of authorization (Phase 2.8): the result of a write must stay inside
+   * the organization. Checked on the entity-level changes the handler made; a
+   * violation applies nothing.
+   */
+  const withinOrganization = (previous: WorkspaceState, next: WorkspaceState) => {
+    const violations = checkChangeBoundary(previous, next);
+    return violations.length === 0
+      ? null
+      : err({
+          code: 'tenant_boundary' as const,
+          message: violations.map((violation) => violation.message).join(' '),
+        });
+  };
   const unavailable = () =>
     err({
       code: 'workspace_unavailable' as const,
@@ -131,10 +154,19 @@ export function createCommands({
       const state = store.getState();
       // The security boundary: no handler runs for an actor who may not do this,
       // and an agent cannot skip a required approval by calling the command directly.
-      const authorized = authorizeAction(state, actor, type, input);
+      const authorized = authorizeAction(
+        state,
+        actor,
+        type,
+        input,
+        false,
+        resolveContext(actor, state),
+      );
       if (!authorized.ok) return authorized;
       const outcome = handler(state, input, { actor, clock, ids });
       if (!outcome.ok) return outcome;
+      const outside = withinOrganization(state, outcome.value.state);
+      if (outside) return outside;
       store.setState(outcome.value.state);
       return ok(outcome.value.value);
     };
@@ -143,7 +175,12 @@ export function createCommands({
   const settle = <T extends { state: WorkspaceState; duplicate?: boolean }>(
     result: DomainResult<T>,
   ): DomainResult<T> => {
-    if (result.ok && result.value.duplicate !== true) store.setState(result.value.state);
+    if (result.ok && result.value.duplicate !== true) {
+      // AI employees' requests stay inside the organization too (layer 5).
+      const outside = withinOrganization(store.getState(), result.value.state);
+      if (outside) return outside;
+      store.setState(result.value.state);
+    }
     return result;
   };
 
@@ -152,10 +189,19 @@ export function createCommands({
     (actor: Actor, input: DecisionInput): DomainResult<DecisionOutcome> => {
       if (isAvailable && !isAvailable()) return unavailable();
       const state = store.getState();
-      const authorized = authorizeAction(state, actor, type, input);
+      const authorized = authorizeAction(
+        state,
+        actor,
+        type,
+        input,
+        false,
+        resolveContext(actor, state),
+      );
       if (!authorized.ok) return authorized;
       const outcome = run(state, input, { actor, clock, ids });
       if (!outcome.ok) return outcome;
+      const outside = withinOrganization(state, outcome.value.state);
+      if (outside) return outside;
       store.setState(outcome.value.state);
       return ok(outcome.value.value);
     };

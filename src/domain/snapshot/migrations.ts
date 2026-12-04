@@ -1,3 +1,4 @@
+import { UNCLAIMED_ORGANIZATION } from '../types/organization';
 import { err, ok, type Result } from '../result';
 import type { DepartmentId, EmployeeId } from '../ids';
 import { DEFAULT_MAX_OPEN_ASSIGNMENTS, defaultAgentConfig } from '../rules/agentConfig';
@@ -244,6 +245,20 @@ export function migrateV8ToV9(workspace: unknown): unknown {
 }
 
 /**
+ * v9 → v10 (Phase 2.8): the workspace becomes an explicit organization
+ * aggregate. Older workspaces get the UNCLAIMED marker here (a migration is
+ * pure and deterministic); the workspace lifecycle assigns the real identity
+ * before the next save. Nothing else changes.
+ */
+export function migrateV9ToV10(workspace: unknown): unknown {
+  if (!isRecord(workspace)) throw new Error('the workspace is not an object');
+  return {
+    ...workspace,
+    organization: 'organization' in workspace ? workspace.organization : UNCLAIMED_ORGANIZATION,
+  };
+}
+
+/**
  * A run record written before Phase 2.4 → the current shape: no plan, no
  * deliverable, and a tool-call count taken from its recorded steps (the calls it
  * actually made). Untrusted in, untrusted out (decoding follows); idempotent.
@@ -263,7 +278,7 @@ export function upgradeRunRecord(run: unknown): unknown {
   };
 }
 
-/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents); v6: 2.1 (runs, expiry); v7: 2.3 (runs in their own store); v8: 2.4 (plans and deliverables on runs); v9: 2.7 (coordination plans, department leads, meeting decisions, notification keys). */
+/** v1: first release; v2: 1.6; v3: 1.7 (meeting times); v4: 1.8 (access); v5: 2.0 (reads, agents); v6: 2.1 (runs, expiry); v7: 2.3 (runs in their own store); v8: 2.4 (plans and deliverables on runs); v9: 2.7 (coordination plans, department leads, meeting decisions, notification keys); v10: 2.8 (the organization aggregate root). */
 export const SNAPSHOT_MIGRATIONS: MigrationConfig = {
   currentVersion: SNAPSHOT_SCHEMA_VERSION,
   migrations: {
@@ -275,6 +290,7 @@ export const SNAPSHOT_MIGRATIONS: MigrationConfig = {
     6: migrateV6ToV7,
     7: migrateV7ToV8,
     8: migrateV8ToV9,
+    9: migrateV9ToV10,
   },
 };
 

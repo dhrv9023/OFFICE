@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { cn } from '@/components/cn';
 import { DropdownMenu } from '@/components/DropdownMenu';
 import { useAppStatus } from '@/stores/appStatus';
+import { useWorkspace } from '@/stores/workspace';
 import { ROUTES } from '../navigation';
 import { exportWorkspaceToFile } from '../workspaceFiles';
 import { BrandMark } from './Brand';
@@ -13,6 +14,8 @@ import { BrandMark } from './Brand';
  */
 export function WorkspaceMenu({ collapsed = false }: { collapsed?: boolean }) {
   const navigate = useNavigate();
+  // Phase 2.8: the organization this workspace belongs to.
+  const organizationName = useWorkspace((state) => state.organization.name);
   const storage = useAppStatus((state) =>
     state.phase.status === 'ready' ? state.phase.storage : null,
   );
@@ -30,7 +33,7 @@ export function WorkspaceMenu({ collapsed = false }: { collapsed?: boolean }) {
           <BrandMark className="size-8" />
           <span className={cn('min-w-0 flex-1', collapsed && 'sr-only')}>
             <span className="block truncate text-sm leading-5 font-semibold tracking-[-0.006em]">
-              My company
+              {organizationName}
             </span>
             <span className="block truncate text-2xs text-subtle">
               Project HQ · {storage === 'memory' ? 'Not saved' : 'Saved locally'}
@@ -43,7 +46,7 @@ export function WorkspaceMenu({ collapsed = false }: { collapsed?: boolean }) {
       }
       header={
         <div>
-          <p className="text-sm font-medium">My company</p>
+          <p className="text-sm font-medium">{organizationName}</p>
           <p className="text-xs text-subtle">
             {storage === 'memory'
               ? 'Temporary workspace · not saved'

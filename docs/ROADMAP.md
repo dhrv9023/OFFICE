@@ -186,12 +186,24 @@ See [PHASE_2_7_REPORT.md](PHASE_2_7_REPORT.md).
 - **Notifications:** real events, once per key, across tabs; dismissal; opt-in desktop alerts.
 - **Reports:** a consolidated report per objective separating verified facts, employee-reported findings and AI recommendations.
 
-### 2.8 Next (recommended)
+### 2.8 SaaS architecture preparation and tenant-aware foundations — ✅ implemented (pending founder review)
 
-- Commit the Phase 2.5–2.7 work at safe checkpoints (see the Phase 2.7 report).
-- Gemini on the remaining scenarios s4–s10, and the coordinator on a few more objectives.
-- Evaluate one more local model within 4 GB VRAM (needs the founder's go-ahead to download).
-- A backend design spike: authentication, a secret manager, per-user authorization.
+See [PHASE_2_8_REPORT.md](PHASE_2_8_REPORT.md) and [SAAS_ARCHITECTURE.md](SAAS_ARCHITECTURE.md).
+
+- **Organization domain:** the workspace is an organization aggregate with a real identity (schema v10); roles and least role per action; membership designed.
+- **Authorization:** five layers on every command and AI request; the tenant boundary checked on every write's change set.
+- **Persistence:** row-level change sets from the autosaver, proven sufficient by replay; IndexedDB unchanged.
+- **Hybrid execution:** one tested job contract (leases, heartbeats, cancellation, idempotent results) for cloud and local executors.
+- **Providers, events, usage:** managed / BYOK / local configuration without secrets; tenant-safe event envelope; usage records without invented prices.
+- **Docs:** ownership matrix, security boundaries and threat model, hybrid execution, migration strategy.
+
+### 2.9 Next (recommended): Supabase and backend foundation
+
+- Authentication (Supabase Auth), organizations and memberships tables, invitations.
+- Postgres schema from the ownership matrix: `organization_id` everywhere, composite foreign keys, RLS on every table.
+- A `StorageService` that applies change sets; first upload of a local workspace.
+- Server endpoints for the job contract; a cloud worker; local-agent pairing.
+- Secret manager for BYOK. Still pending from 2.7: more Gemini scenarios. Open from 2.8: profile the intermittent stall in the 2.7 browser suite (see the Phase 2.8 report §20).
 
 ### Later in Phase 2
 

@@ -3,6 +3,7 @@ import type { ActivityEvent } from './activity';
 import type { AccessProfile, ApprovalRequest, Execution } from './access';
 import type { AgentConfig } from './agentConfig';
 import type { CoordinationPlan } from './coordination';
+import type { Organization } from './organization';
 import type { Message } from './message';
 import type { WorkspaceSettings } from './settings';
 import type { Department } from './department';
@@ -25,6 +26,11 @@ export type EntityMap<K extends string, V> = Readonly<Record<K, V>>;
  * record with their own store and per-run versions; see `Run` and `RunHistory`.
  */
 export interface WorkspaceState {
+  /**
+   * Phase 2.8: the organization this workspace IS (the tenant boundary). Every
+   * entity below belongs to it; references never leave it (rules/tenancy.ts).
+   */
+  readonly organization: Organization;
   readonly departments: EntityMap<DepartmentId, Department>;
   readonly employees: EntityMap<EmployeeId, Employee>;
   readonly projects: EntityMap<ProjectId, Project>;

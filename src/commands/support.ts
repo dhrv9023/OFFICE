@@ -175,6 +175,8 @@ export function commit(
   const tasks = changes.tasks ?? state.tasks;
   const employees = changes.employees ?? state.employees;
   return {
+    // The organization is the aggregate root: no command replaces it (Phase 2.8).
+    organization: state.organization,
     departments: changes.departments ?? state.departments,
     employees: changes.tasks ? syncCurrentTasks(employees, tasks) : employees,
     projects: changes.projects ?? state.projects,

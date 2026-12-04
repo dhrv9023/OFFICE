@@ -87,6 +87,7 @@ describe('export format', () => {
         'meetings',
         'messages',
         'notifications',
+        'organization',
         'projects',
         'plans',
         'settings',

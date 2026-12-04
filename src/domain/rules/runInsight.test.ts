@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeRun, decodeWorkspaceRecords } from '../snapshot/decode';
-import { migrateV8ToV9 } from '../snapshot/migrations';
+import { migrateV8ToV9, migrateV9ToV10 } from '../snapshot/migrations';
 import type { Execution, PlanStep, Run, RunStep } from '../types';
 import {
   applyAgentConfigPatch,
@@ -331,21 +331,23 @@ describe('records written before Phase 2.6', () => {
     );
     // A v8 record reaches the decoder through the v8 → v9 migration (Phase 2.7).
     const records = decodeWorkspaceRecords(
-      migrateV8ToV9({
-        departments: [],
-        employees: [],
-        projects: [],
-        tasks: [],
-        meetings: [],
-        activity: [],
-        notifications: [],
-        accessProfiles: [],
-        approvals: [],
-        executions: [],
-        agentConfigs: [old],
-        messages: [],
-        settings: { approvalExpiryMinutes: 15 },
-      }),
+      migrateV9ToV10(
+        migrateV8ToV9({
+          departments: [],
+          employees: [],
+          projects: [],
+          tasks: [],
+          meetings: [],
+          activity: [],
+          notifications: [],
+          accessProfiles: [],
+          approvals: [],
+          executions: [],
+          agentConfigs: [old],
+          messages: [],
+          settings: { approvalExpiryMinutes: 15 },
+        }),
+      ),
     );
     expect(records.ok && records.value.agentConfigs[0]).toMatchObject({
       maxOpenAssignments: 3,

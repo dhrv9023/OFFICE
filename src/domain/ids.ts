@@ -16,6 +16,7 @@ export const ID_PREFIXES = {
   message: 'msg',
   run: 'run',
   plan: 'cpl',
+  organization: 'org',
   room: 'room',
   desk: 'desk',
 } as const;
@@ -30,6 +31,7 @@ export type ProjectId = Id<'project'>;
 export type TaskId = Id<'task'>;
 export type ActivityEventId = Id<'activity'>;
 export type PlanId = Id<'plan'>;
+export type OrganizationId = Id<'organization'>;
 export type NotificationId = Id<'notification'>;
 export type MeetingId = Id<'meeting'>;
 export type ApprovalId = Id<'approval'>;

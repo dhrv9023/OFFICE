@@ -11,7 +11,9 @@ import {
   migrateV4ToV5,
   migrateV5ToV6,
   migrateV8ToV9,
+  migrateV9ToV10,
 } from './migrations';
+import { UNCLAIMED_ORGANIZATION } from '../types/organization';
 import { restoreWorkspace } from './restore';
 
 /** A record exactly as a Phase 1.5 build saved it: schema 1, no deadlines, no meetings. */
@@ -47,8 +49,16 @@ function version1Record() {
 }
 
 describe('schema v1 → v2 (Phase 1.6)', () => {
-  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0), v6 (2.1), v7 (2.3), v8 (2.4) and v9 (2.7)', () => {
-    expect(SNAPSHOT_SCHEMA_VERSION).toBe(9);
+  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0), v6 (2.1), v7 (2.3), v8 (2.4), v9 (2.7) and v10 (2.8)', () => {
+    expect(SNAPSHOT_SCHEMA_VERSION).toBe(10);
+  });
+
+  it('v9 → v10 (Phase 2.8) adds the organization root as UNCLAIMED, keeping everything else', () => {
+    const v9 = { departments: [{ id: 'dept_a' }], plans: [] };
+    expect(migrateV9ToV10(v9)).toEqual({ ...v9, organization: UNCLAIMED_ORGANIZATION });
+    // Idempotent: an organization already there is kept.
+    const claimed = { ...v9, organization: { ...UNCLAIMED_ORGANIZATION, id: 'org_abc' } };
+    expect(migrateV9ToV10(claimed)).toEqual(claimed);
   });
 
   it('v8 → v9 (Phase 2.7) adds coordination with defaults and keeps every existing value', () => {

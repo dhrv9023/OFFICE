@@ -1,4 +1,6 @@
 import type { Clock } from '@/domain/clock';
+import type { OrganizationId } from '@/domain/ids';
+import { claimOrganization, keepOrganization } from '@/domain/rules/organization';
 import { err, ok, type Result } from '@/domain/result';
 import {
   createExport,
@@ -76,6 +78,11 @@ export interface LifecycleDependencies {
   readonly layout: OfficeLayout;
   /** Builds the deterministic first-run workspace. */
   readonly createSeed: () => WorkspaceState;
+  /**
+   * Phase 2.8: a new organization identity for a workspace that has none yet
+   * (first run, or data from before Phase 2.8). Random in the app.
+   */
+  readonly newOrganizationId?: () => OrganizationId;
   /** Subscribes to workspace changes; returns an unsubscribe function. */
   readonly subscribe: (listener: () => void) => () => void;
   /** Called after the whole workspace was swapped, so selections can be cleared. */
@@ -268,6 +275,10 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
   });
 
   let initialization: Promise<void> | null = null;
+  const organizationId =
+    dependencies.newOrganizationId ??
+    (() => `org_${globalThis.crypto.randomUUID()}` as OrganizationId);
+  const claim = (state: WorkspaceState) => claimOrganization(state, organizationId, clock.now());
 
   interface LoadedRuns {
     readonly runs: readonly Run[];
@@ -283,7 +294,9 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
     revision: number | null | 'memory',
     loaded: LoadedRuns = { runs: [], versions: new Map() },
   ): void => {
-    workspace.setState(state);
+    // Phase 2.8: a workspace from before organizations gets its identity now; the
+    // autosaver (whose baseline is what was loaded) then saves it.
+    workspace.setState(claim(state));
     runCache.setState(loaded.runs);
     dependencies.onWorkspaceReplaced?.();
     if (revision === 'memory') {
@@ -383,7 +396,7 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
 
       if (stored === null) {
         // First run: seed, and make sure the seed is on disk before going live.
-        const seed = createSeed();
+        const seed = claim(createSeed());
         try {
           const revision = await storage.save(createSnapshot(seed, clock.now()), {
             expectedRevision: null,
@@ -487,6 +500,8 @@ export function createWorkspaceLifecycle(dependencies: LifecycleDependencies): W
     persistent: boolean,
     clearBackups: boolean,
   ): Promise<Result<void, LifecycleError>> => {
+    // Phase 2.8: reset and import keep this workspace's organization identity.
+    next = keepOrganization(next, workspace.getState().organization, organizationId, clock.now());
     const wasReady = app.getState().phase.status === 'ready';
     app.update({ operation });
     try {

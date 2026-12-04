@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { UNCLAIMED_ORGANIZATION } from '../types/organization';
 import { DEPT, EMP, makeTask } from '../../test/factories';
 import type { DomainError } from '../errors';
 import { defaultAccessProfile } from './access';
@@ -32,6 +33,7 @@ const project: Project = {
 
 function records(overrides: Partial<WorkspaceRecords> = {}): WorkspaceRecords {
   return {
+    organization: UNCLAIMED_ORGANIZATION,
     departments: SEED_DEPARTMENTS,
     employees: SEED_EMPLOYEES,
     projects: [project],

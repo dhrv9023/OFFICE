@@ -525,3 +525,18 @@ Results live in `docs/evaluation/phase-2.5/`. The runtime's own reliability chan
 | Events and reports  | `domain/rules/workforceEvents.ts`, `domain/rules/reports.ts`                                                                                               | Derived; verified, reported and suggested kept apart.                                                                                                        |
 | Screens             | `features/workforce/` (`/workforce`, `/workforce/plans/:id`, `/workforce/departments/:id`), `features/meetings/MeetingCoordination.tsx`                    |                                                                                                                                                              |
 | Office              | `bridge/officeViewModel.ts` (`agent: blocked`), `EmployeeSprite`, `OfficeInspector` (department workspace link), `EmployeeProfile` (workload, assignments) | Phaser still receives only the view model.                                                                                                                   |
+
+## SaaS foundations (Phase 2.8)
+
+See [SAAS_ARCHITECTURE.md](SAAS_ARCHITECTURE.md), [ENTITY_OWNERSHIP_MATRIX.md](ENTITY_OWNERSHIP_MATRIX.md), [SAAS_SECURITY_BOUNDARIES.md](SAAS_SECURITY_BOUNDARIES.md) and [HYBRID_EXECUTION_ARCHITECTURE.md](HYBRID_EXECUTION_ARCHITECTURE.md).
+
+| Concern            | Where                                                                           | Notes                                                                            |
+| ------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Organization       | `domain/types/organization.ts`, `domain/rules/organization.ts`; schema v10      | Aggregate root; claimed by the workspace lifecycle (TD-117).                     |
+| Authorization      | `domain/rules/authorization.ts`; `commands/registry.ts` `authorizeAction`       | Five layers; context injected via `createCommands({ resolveContext })` (TD-118). |
+| Tenant boundary    | `domain/rules/tenancy.ts` `checkChangeBoundary`; `commands/createCommands.ts`   | On every command, decision and gateway result (TD-119).                          |
+| Ownership          | `tenancy.ts` `ENTITY_OWNERSHIP`, `REFERENCES`                                   | Classification and reference edges, shared by integrity checks.                  |
+| Change sets        | `tenancy.ts` `diffWorkspace` / `applyChangeSet`; `services/storage/autosave.ts` | Passed in `SaveOptions.changes`; IndexedDB ignores them (TD-120).                |
+| Execution contract | `domain/rules/jobs.ts`                                                          | Pure; not yet used by the browser runtime (TD-121).                              |
+| Providers          | `domain/rules/providers.ts`                                                     | Modes, capability routing, secret rejection (TD-122).                            |
+| Events and usage   | `domain/rules/events.ts`, `domain/rules/usage.ts`                               | Envelope over existing events; usage derived from runs (TD-123).                 |

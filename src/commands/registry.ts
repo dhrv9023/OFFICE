@@ -1,6 +1,11 @@
 import type { DomainError, DomainResult } from '@/domain/errors';
+import {
+  authorizeRequest,
+  localContext,
+  type AuthorizationContext,
+} from '@/domain/rules/authorization';
 import { err, ok } from '@/domain/result';
-import { authorize, type Authorization } from '@/domain/rules/access';
+import type { Authorization } from '@/domain/rules/access';
 import type { Actor, ActionType, WorkspaceState } from '@/domain/types';
 import { assignTask } from './handlers/assignTask';
 import { changeTaskStatus } from './handlers/changeTaskStatus';
@@ -69,8 +74,11 @@ export function authorizeAction(
   type: ActionType,
   input: unknown,
   approved = false,
+  /** Phase 2.8: who is asking, for which organization. Defaults to the local context. */
+  context: AuthorizationContext = localContext(actor, state),
 ): DomainResult<Authorization> {
-  const authorization = authorize(state, actor, type, input);
+  // Identity, membership and organization, role, then permissions (rules/authorization.ts).
+  const authorization = authorizeRequest(context, state, type, input);
   if (!authorization.ok) return authorization;
   if (authorization.value.approvalReason !== null && !approved) {
     const error: DomainError = {

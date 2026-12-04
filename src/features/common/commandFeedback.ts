@@ -11,6 +11,8 @@ const TITLES: Partial<Record<DomainError['code'], string>> = {
   dependency_cycle: 'Dependencies would form a loop',
   dependencies_incomplete: 'Waiting on other tasks',
   workspace_unavailable: 'The workspace is busy',
+  not_authorized: 'Not allowed in this organization',
+  tenant_boundary: 'Outside this organization',
 };
 
 /** A short heading for a rejected command; the domain's own message is the detail. */

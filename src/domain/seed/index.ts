@@ -1,4 +1,5 @@
 import { DEFAULT_WORKSPACE_SETTINGS } from '../types/settings';
+import { UNCLAIMED_ORGANIZATION, type Organization } from '../types/organization';
 import { defaultAccessProfile } from '../rules/access';
 import { defaultAgentConfig } from '../rules/agentConfig';
 import { buildWorkspace } from '../rules/workspaceIntegrity';
@@ -16,9 +17,16 @@ export { OFFICE_LAYOUT } from './officeLayout';
  * Deterministic — every call returns an equal value. Goes through the same
  * integrity gate as any other data entering the workspace.
  */
-export function createSeedWorkspace(): WorkspaceState {
+/**
+ * The deterministic starting company. Its organization is UNCLAIMED unless one
+ * is given: the workspace lifecycle claims a real identity before saving.
+ */
+export function createSeedWorkspace(
+  organization: Organization = UNCLAIMED_ORGANIZATION,
+): WorkspaceState {
   const result = buildWorkspace(
     {
+      organization,
       departments: SEED_DEPARTMENTS,
       employees: SEED_EMPLOYEES,
       projects: [],

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { inOrganizationOf } from '@/test/harness';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, workspaceLifecycle } from '@/commands';
@@ -185,7 +186,7 @@ describe('settings: reset', () => {
     await waitFor(() => {
       expect(screen.getByText('Workspace reset')).toBeInTheDocument();
     });
-    expect(getWorkspace()).toEqual(createSeedWorkspace());
+    expect(getWorkspace()).toEqual(inOrganizationOf(createSeedWorkspace(), getWorkspace()));
   });
 });
 

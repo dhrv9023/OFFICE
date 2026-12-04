@@ -40,6 +40,7 @@ import type { WorkspaceSettings } from '../types/settings';
 import type { ActorId } from '../types/actor';
 import type { Department } from '../types/department';
 import type { Employee } from '../types/employee';
+import { ORGANIZATION_STATUSES, type Organization } from '../types/organization';
 import { MEETING_STATUSES, type Meeting, type MeetingDecision } from '../types/meeting';
 import {
   PLAN_STATUSES,
@@ -584,7 +585,16 @@ const run = shape<Run>({
 
 const settings = shape<WorkspaceSettings>({ approvalExpiryMinutes: finite });
 
+const organization = shape<Organization>({
+  id: id('organization'),
+  name: text,
+  slug: text,
+  status: oneOf(ORGANIZATION_STATUSES),
+  createdAt: timestamp,
+});
+
 const workspaceRecords = shape<WorkspaceRecords>({
+  organization,
   departments: list(department),
   employees: list(employee),
   projects: list(project),

@@ -99,7 +99,18 @@ export type DomainError =
   /** Allowed only with the founder's approval: request it through the executor. */
   | { readonly code: 'approval_required'; readonly permission: string; readonly message: string }
   /** Commands were called before the workspace finished loading, or while it is being replaced. */
-  | { readonly code: 'workspace_unavailable'; readonly message: string };
+  | { readonly code: 'workspace_unavailable'; readonly message: string }
+  /**
+   * Phase 2.8: refused before any permission check, at an organization layer
+   * (identity, membership and organization match, or role).
+   */
+  | {
+      readonly code: 'not_authorized';
+      readonly layer: 'identity' | 'membership' | 'role';
+      readonly message: string;
+    }
+  /** Phase 2.8: a write would have referenced something outside this organization. Nothing was applied. */
+  | { readonly code: 'tenant_boundary'; readonly message: string };
 
 export type DomainErrorCode = DomainError['code'];
 
@@ -112,6 +123,7 @@ const ENTITY_LABELS: Record<EntityKind, string> = {
   task: 'Task',
   run: 'Run',
   plan: 'Coordination plan',
+  organization: 'Organization',
   activity: 'Activity event',
   notification: 'Notification',
   meeting: 'Meeting',

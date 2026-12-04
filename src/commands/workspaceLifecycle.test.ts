@@ -16,7 +16,13 @@ import { StorageError, type StorageService } from '@/services/storage/types';
 import { INITIAL_APP_STATE, type AppState } from '@/stores/internal/appStore';
 import { selectEmployeeStatus, selectProjectProgress } from '@/stores/selectors';
 import { DEPT, EMP } from '@/test/factories';
-import { createTestClock, present, unwrap, createObservableRunCache } from '@/test/harness';
+import {
+  createTestClock,
+  present,
+  unwrap,
+  createObservableRunCache,
+  inOrganizationOf,
+} from '@/test/harness';
 import { createControlledStorage } from '@/test/storage';
 import { createCommands } from './createCommands';
 import { createWorkspaceLifecycle } from './workspaceLifecycle';
@@ -131,7 +137,7 @@ describe('startup', () => {
   it('seeds the first run and writes the seed before going live', async () => {
     const controlled = createControlledStorage();
     const app = await readyApp(controlled.storage);
-    expect(app.workspace()).toEqual(createSeedWorkspace());
+    expect(app.workspace()).toEqual(inOrganizationOf(createSeedWorkspace(), app.workspace()));
     expect(controlled.saves).toHaveLength(1);
     // Phase 2.3: the run store is initialised (empty) in the same transaction.
     expect(controlled.saves[0]?.options).toEqual({ expectedRevision: null, replaceRuns: [] });
@@ -269,10 +275,9 @@ describe('unusable saved data', () => {
 
     unwrap(await app.lifecycle.importWorkspace(file));
     expect(app.app().phase).toEqual({ status: 'ready', storage: 'persistent' });
-    expect(app.workspace()).toEqual(state);
-    expect(unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state).toEqual(
-      state,
-    );
+    expect(app.workspace()).toEqual(inOrganizationOf(state, app.workspace()));
+    const saved = unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state;
+    expect(saved).toEqual(inOrganizationOf(state, saved));
 
     const again = (
       await storedWith((record) => {
@@ -282,7 +287,7 @@ describe('unusable saved data', () => {
     const other = createApp(again.storage);
     await other.lifecycle.initialize();
     unwrap(await other.lifecycle.resetWorkspace());
-    expect(other.workspace()).toEqual(createSeedWorkspace());
+    expect(other.workspace()).toEqual(inOrganizationOf(createSeedWorkspace(), other.workspace()));
     expect(other.app().phase.status).toBe('ready');
   });
 });
@@ -410,7 +415,7 @@ describe('storage failures on startup', () => {
     // Import and reset still work, in memory.
     const { file, state } = await otherWorkspaceFile();
     unwrap(await app.lifecycle.importWorkspace(file));
-    expect(app.workspace()).toEqual(state);
+    expect(app.workspace()).toEqual(inOrganizationOf(state, app.workspace()));
     expect(controlled.saves).toHaveLength(0);
   });
 
@@ -498,12 +503,13 @@ describe('import', () => {
     const outcome = unwrap(await app.lifecycle.importWorkspace(file));
     expect(outcome.migrated).toBe(false);
     expect(outcome.summary.projects).toBe(1);
-    expect(app.workspace()).toEqual(state);
+    expect(app.workspace()).toEqual(inOrganizationOf(state, app.workspace()));
     expect(app.onWorkspaceReplaced).toHaveBeenCalled();
     expect(controlled.saves.at(-1)?.options.expectedRevision).toBe('any');
-    expect(unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state).toEqual(
-      state,
-    );
+    {
+      const saved = unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state;
+      expect(saved).toEqual(inOrganizationOf(state, saved));
+    }
 
     // Autosave carries on against the imported workspace.
     addProject(app, 'After import');
@@ -624,9 +630,10 @@ describe('import', () => {
     unwrap(await importing);
     await app.lifecycle.flush();
 
-    expect(unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state).toEqual(
-      state,
-    );
+    {
+      const saved = unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state;
+      expect(saved).toEqual(inOrganizationOf(state, saved));
+    }
   });
 });
 
@@ -655,7 +662,7 @@ describe('previewImport', () => {
       error: { kind: 'invalid_json' },
     });
     expect(
-      app.lifecycle.previewImport(JSON.stringify({ ...seedDocument(), schemaVersion: 10 })),
+      app.lifecycle.previewImport(JSON.stringify({ ...seedDocument(), schemaVersion: 11 })),
     ).toMatchObject({ ok: false, error: { kind: 'unsupported_version' } });
   });
 });
@@ -668,12 +675,13 @@ describe('reset', () => {
     await controlled.storage.saveBackup({ createdAt: 't', reason: 'pre-migration', payload: {} });
 
     unwrap(await app.lifecycle.resetWorkspace());
-    expect(app.workspace()).toEqual(createSeedWorkspace());
+    expect(app.workspace()).toEqual(inOrganizationOf(createSeedWorkspace(), app.workspace()));
     expect(app.onWorkspaceReplaced).toHaveBeenCalled();
     expect(await controlled.storage.listBackups()).toEqual([]);
-    expect(unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state).toEqual(
-      createSeedWorkspace(),
-    );
+    {
+      const saved = unwrap(restoreWorkspace(await controlled.storage.load(), OFFICE_LAYOUT)).state;
+      expect(saved).toEqual(inOrganizationOf(createSeedWorkspace(), saved));
+    }
   });
 
   it('changes nothing when the reset cannot be saved', async () => {
@@ -1002,7 +1010,7 @@ describe('legacy workspaces (saved before the Phase 1.4 project rules)', () => {
     const app = createApp(controlled.storage);
     await app.lifecycle.initialize();
     unwrap(await app.lifecycle.importWorkspace(file));
-    expect(app.workspace()).toEqual(state);
+    expect(app.workspace()).toEqual(inOrganizationOf(state, app.workspace()));
   });
 
   it('rejects importing a file with the same problem', async () => {

@@ -602,6 +602,41 @@ A timestamp-based version was tried first. A flaky UI test exposed that two edit
 
 **Decision**: An employee's workload state comes from records only: unavailable (access not active), waiting (a run waits for the founder), busy (a run in progress, or a task in progress), at capacity (open coordinated assignments ≥ `maxOpenAssignments`, default 3), blocked (an assignment blocked by a failed or cancelled prerequisite, or only blocked tasks), or available. Every state carries the sentences that justify it. There are no productivity scores or percentages, and tool calls are not counted as work. Capacity warns before launch and never assigns or refuses by itself. The default of 3 follows from the runtime running one assignment at a time per employee: a third already waits behind two.
 
+## TD-117: The workspace is an organization aggregate (Phase 2.8)
+
+**Decision**: `WorkspaceState.organization` (id, name, slug, status, createdAt) is the aggregate root. Every collection belongs to it by containment; local entities carry no per-row `organizationId`. Seeds carry the `org_unclaimed` marker; the workspace lifecycle claims a real `org_<uuid>` on first run, load, import and reset, and reset and import keep the current organization (a file never assigns its own). Schema v10 (`migrateV9ToV10`). In the cloud every table gets `organization_id` with primary key `(organization_id, id)` and composite foreign keys: IDs are unique per organization, not globally (seed IDs repeat across workspaces).
+**Alternatives rejected**: _`organizationId` on every entity locally_ (a copy of one fact in thousands of places, which drifts and proves nothing). _Globally unique IDs_ (would break every existing workspace and import between organizations).
+
+## TD-118: Authorization is five layers on one path
+
+**Decision**: `authorizeRequest(context, state, action, input)` checks identity, membership (the request's organization is the data's; a user's membership is active), role (`LEAST_ROLE_FOR` per action: viewer < member < manager < admin < owner), then the unchanged Phase 1.8 permissions; `authorizeAction` applies the approval requirement; the command layer checks ownership (layer 5) on the handler's result. Each layer has its own error. The context is injected through `createCommands({ resolveContext })`: locally the unauthenticated local operator acts as owner (documented as not an identity); a server builds it from a verified session. AI employees have no role and keep their grants.
+**Alternatives rejected**: _A single `canDo` boolean_ (refusals could not say why; membership and role would blur with employee grants). _Treating the local operator as a fake user_ (fake authentication).
+
+## TD-119: The tenant boundary is checked on the change set of every write
+
+**Decision**: `checkChangeBoundary(previous, next)` runs after every command handler, every founder decision and every gateway result, before the state is set. It refuses a change of organization identity and any reference introduced by the write that does not resolve inside the organization (`REFERENCES`, one list per collection); a history reference may resolve in the previous state (a record of a deletion). The same edges feed `findForeignReferences` and the cloud's composite foreign keys.
+**Alternatives rejected**: _Validating each handler's inputs separately_ (36 places to get right, and a new handler would be unguarded by default).
+
+## TD-120: Row-level change sets travel with every save
+
+**Decision**: The autosaver passes `diffWorkspace(saved, target)` in `SaveOptions.changes`. IndexedDB ignores it; a row store applies it as upserts and deletes in one transaction. A test replays only the change sets through the real command layer and autosaver and reproduces every saved snapshot. No PostgreSQL or Supabase adapter is written before there is a database to test it against.
+**Alternatives rejected**: _A speculative Postgres adapter now_ (untested code presented as architecture). _Diffing snapshots on the server_ (pushes whole workspaces over the network on every keystroke).
+
+## TD-121: One execution contract for cloud and local executors
+
+**Decision**: `domain/rules/jobs.ts` defines jobs, executor identities (cloud worker, local agent, browser tab; bound to one organization; capabilities), leases with tokens and expiry, heartbeats, cooperative cancellation and idempotent results, as pure functions every executor kind goes through. Executors never write workspace data: the employee's actions go through the same command gateway. `requiredCapability(provider.mode)` routes local-model work only to the founder's machine and managed work only to cloud workers. The browser runtime moves onto leases in Phase 2.9.
+**Alternatives rejected**: _Separate cloud and local runners with their own rules_ (two security models). _Silent provider fallback_ (would change where the organization's data is sent).
+
+## TD-122: Provider configuration is metadata; secrets stay server-side
+
+**Decision**: `ProviderConfiguration` (mode managed | byok | local, kind, model, baseUrl, `credentialRef`, capabilities) never holds a secret. Validation refuses key-shaped values in any field, credentials in URLs, BYOK without a `cred_…` reference, a reference on other modes, and local endpoints that are not loopback.
+**Alternatives rejected**: _Encrypting keys in IndexedDB_ (the decryption key would be in the client too).
+
+## TD-123: Events leave in an envelope; usage is derived, never priced
+
+**Decision**: `envelopeActivity` and `envelopeWorkforceEvent` wrap the existing audit and workforce events with organization, actor, target, time, correlation and an organization-scoped idempotency key; consumers refuse foreign events and drop redeliveries. No second event system. `usageRecords` derives one record per finished run with provider-reported tokens and cost (null when unreported), flagging unsuccessful runs. No prices, quotas or Stripe.
+**Alternatives rejected**: _A new event bus_ (a second source of truth). _Estimating cost from a price table_ (invented numbers).
+
 ## Risk register
 
 Added with the isometric direction: **R15** depth-sorting artefacts with multi-tile furniture and walls (mitigate: front-most-tile rule, per-tile layers, wall cutaways); **R16** procedural pixel art falling well short of the reference (mitigate: texture-provider seam, dedicated art pass); **R17** blurry pixels at fractional zoom/DPR (mitigate: integer zoom, `pixelArt`, whole-pixel positions).

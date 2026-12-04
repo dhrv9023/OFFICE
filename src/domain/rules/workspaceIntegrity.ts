@@ -5,7 +5,9 @@ import type { AccessProfile, ApprovalRequest, Execution } from '../types/access'
 import type { ActivityEvent } from '../types/activity';
 import type { AgentConfig } from '../types/agentConfig';
 import { PLAN_STATUSES, type CoordinationPlan } from '../types/coordination';
+import type { Organization } from '../types/organization';
 import { validatePlan } from './coordination';
+import { organizationProblems } from './organization';
 import type { Message } from '../types/message';
 import type { Department } from '../types/department';
 import type { Employee } from '../types/employee';
@@ -49,6 +51,7 @@ export function findDuplicateIds(items: readonly { readonly id: string }[]): str
 
 /** Flat lists of entities, as found in seed data, an import file or a database. */
 export interface WorkspaceRecords {
+  readonly organization: Organization;
   readonly departments: readonly Department[];
   readonly employees: readonly Employee[];
   readonly projects: readonly Project[];
@@ -108,6 +111,7 @@ export function buildWorkspace(
   if (duplicates.length > 0) return err(duplicates);
 
   const state: WorkspaceState = {
+    organization: records.organization,
     departments: indexById(records.departments),
     employees: indexById(records.employees),
     projects: indexById(records.projects),
@@ -160,6 +164,10 @@ export function validateWorkspace(state: WorkspaceState, layout: OfficeLayout): 
   }
 
   // Departments ↔ rooms
+  // Phase 2.8: the organization record (identity is assigned by the lifecycle).
+  for (const message of organizationProblems(state.organization)) {
+    errors.push(validationError('organization', message));
+  }
   for (const department of Object.values(state.departments)) {
     const room = layout.rooms.find((candidate) => candidate.id === department.roomId);
     if (!room) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { UNCLAIMED_ORGANIZATION } from '@/domain/types';
 import { createSeedWorkspace } from '@/domain/seed';
 import type { WorkspaceSnapshot } from '@/domain/snapshot/format';
 import type { WorkspaceState } from '@/domain/types';
@@ -57,6 +58,7 @@ async function setup() {
       schemaVersion: 6,
       savedAt: 'seed',
       workspace: {
+        organization: UNCLAIMED_ORGANIZATION,
         departments: [],
         employees: [],
         projects: [],

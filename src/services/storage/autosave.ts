@@ -1,4 +1,5 @@
 import type { Clock } from '@/domain/clock';
+import { diffWorkspace } from '@/domain/rules/tenancy';
 import { createSnapshot } from '@/domain/snapshot/format';
 import type { WorkspaceState } from '@/domain/types';
 import { describeStorageError, type StorageErrorKind, type StorageService } from './types';
@@ -103,6 +104,8 @@ export function createAutosaver(dependencies: AutosaverDependencies): Autosaver 
           }
           revision = await storage.save(createSnapshot(target, savedAt), {
             expectedRevision: overwriteNext ? 'any' : revision,
+            // Phase 2.8: what changed since the saved copy, entity by entity.
+            ...(overwriteNext || saved === null ? {} : { changes: diffWorkspace(saved, target) }),
           });
           overwriteNext = false;
           saved = target;

@@ -1,4 +1,5 @@
 import type { WorkspaceSnapshot } from '@/domain/snapshot/format';
+import type { ChangeSet } from '@/domain/rules/tenancy';
 import type { Run } from '@/domain/types';
 
 export type StorageErrorKind =
@@ -53,6 +54,13 @@ export interface SaveOptions {
    * Omitted = the run store is not touched.
    */
   readonly replaceRuns?: readonly Run[];
+  /**
+   * Phase 2.8: the entity-level changes from the state at `expectedRevision` to
+   * this snapshot, when the writer knows them (autosave). A row-level backend
+   * applies these instead of replacing the whole record; IndexedDB ignores them
+   * and writes the snapshot. Omitted for whole replacements (seed, import, reset).
+   */
+  readonly changes?: ChangeSet;
 }
 
 /** Which stored runs to read (Phase 2.3; served from the store's indexes). */
