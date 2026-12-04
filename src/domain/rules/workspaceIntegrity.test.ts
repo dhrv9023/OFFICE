@@ -37,6 +37,7 @@ function records(overrides: Partial<WorkspaceRecords> = {}): WorkspaceRecords {
     projects: [project],
     tasks: [],
     meetings: [],
+    plans: [],
     activity: [],
     notifications: [],
     accessProfiles: SEED_EMPLOYEES.map((employee) =>
@@ -210,6 +211,8 @@ describe('buildWorkspace', () => {
       type: 'info',
       relatedEntityId: 'task_ghost',
       isRead: false,
+      key: null,
+      dismissed: false,
       createdAt: '2026-01-02T00:00:00.000Z',
     };
     expect(errorsOf({ notifications: [notification] })).toContainEqual(
@@ -250,6 +253,9 @@ describe('Phase 1.6 invariants', () => {
     id: 'mtg_1',
     title: 'Review',
     agenda: '',
+    objective: '',
+    decisions: [],
+    followUpTaskIds: [],
     roomId: 'room_meeting',
     participantIds: [EMP.sarah],
     startsAt: '2026-12-01T10:00',

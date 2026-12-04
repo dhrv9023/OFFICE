@@ -482,3 +482,32 @@ Details: [PHASE_2_3_REPORT.md](PHASE_2_3_REPORT.md).
 - **Persistence:** schema v8 / database v3 add `plan`, `deliverable` and `toolCalls` to runs (older runs upgraded explicitly; older builds refuse the newer database rather than drop plans).
 
 Details: [PHASE_2_4_REPORT.md](PHASE_2_4_REPORT.md).
+
+## Agent evaluation (Phase 2.5)
+
+`src/evaluation/` measures how a model behaves as an employee. It is a test-time module; the app does not import it.
+
+| File                     | Role                                                                                                                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox.ts`             | An isolated workspace per run: production `createCommands`, gateway, approval pipeline and runtime over an in-memory store; five seeded projects with deadlines relative to the run date. |
+| `scenarios.ts`           | The ten scenarios (instruction, grants, founder policy, expected and forbidden outcomes, judge).                                                                                          |
+| `runner.ts`              | Runs one scenario: wraps the provider for timing and cancellation, plays the founder (approve, reject, or change the world then approve), and builds an `Observation` from records.       |
+| `scoring.ts`             | Weighted scoring, critical failures, exclusions for provider outages, per-model summaries (mean, minimum, spread).                                                                        |
+| `benchmark.test.ts`      | A scripted good employee that must pass all ten, plus checks that the scorer catches violations. Runs with the normal suite.                                                              |
+| `benchmark.live.test.ts` | Opt-in live runner (`npm run bench:live` with `PROJECT_HQ_BENCH=1`): real models through the real provider service; writes `results.json` and raw exchanges.                              |
+
+Results live in `docs/evaluation/phase-2.5/`. The runtime's own reliability changes (bounded re-ask on empty replies, TD-103) and the prompt changes (TD-104) live in `src/runtime/`.
+
+## Workforce operations (Phase 2.6)
+
+| Concern                | Where                                                                                                          | Notes                                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Recommended limits     | `domain/rules/agentConfig.ts` (`RECOMMENDED_LIMITS`, `limitsBelowRecommended`)                                 | From Phase 2.5 evidence; never applied silently to existing employees.                                |
+| Role brief             | `AgentConfig.objective / responsibilities / workingStyle`; `runtime.ts` `roleBrief()`                          | In the system prompt after the rules; grants nothing (TD-108).                                        |
+| Run insight            | `domain/rules/runInsight.ts`                                                                                   | Activity phase, budget, failure classification, office presence: all derived (TD-109).                |
+| Continuation           | `runtime.ts` `continueRun`, `alreadyDone`, `continuationBrief`; `Run.continuesRunId`                           | A new linked run; repeats of confirmed actions refused before the gateway (TD-106).                   |
+| Provider failure kinds | `runtime.ts` `providerFailureCode`                                                                             | `provider_unavailable`, `rate_limited`, `provider_timeout`, `invalid_response`, `missing_credential`. |
+| Approval preview       | `commands/execution.ts` `previewApproval`                                                                      | The approval's own checks, read-only, with a discarded dry run (TD-110).                              |
+| Screens                | `features/runs/` (Runs page, run detail, activity, failure, entity references)                                 | `/runs`, `/runs/:runId`; `/approvals?tab=runs` redirects to `/runs`.                                  |
+| Office                 | `bridge/officeViewModel.ts` (`agent`), `game/entities/EmployeeSprite.ts`, `features/common/EmployeeStatus.tsx` | The view model carries agent presence; Phaser still reads only the view model.                        |
+| Records                | `domain/snapshot/decode.ts` `added()`                                                                          | Additive fields default when missing (TD-107).                                                        |

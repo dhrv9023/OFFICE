@@ -273,6 +273,35 @@ export function statusBubbleTexture(
   return iconTexture(scene, `bubble.${status}`, b);
 }
 
+/**
+ * Phase 2.6, AI work from the run store: an hourglass for "waiting for your
+ * approval", a grey pause for "unavailable" (access suspended).
+ */
+export function agentBubbleTexture(
+  scene: Phaser.Scene,
+  state: 'waiting_for_approval' | 'unavailable',
+): string {
+  const b = new PixelBuffer(15, 14);
+  b.rect(1, 1, 13, 9, '#ffffff');
+  b.rect(4, 10, 3, 2, '#ffffff');
+  b.rect(4, 12, 1, 1, '#ffffff');
+  if (state === 'waiting_for_approval') {
+    // Hourglass: amber sand, dark frame.
+    b.rect(4, 2, 7, 1, '#1a1d2b');
+    b.rect(4, 8, 7, 1, '#1a1d2b');
+    b.rect(5, 3, 5, 1, '#f59e0b');
+    b.rect(6, 4, 3, 1, '#f59e0b');
+    b.rect(7, 5, 1, 1, '#f59e0b');
+    b.rect(6, 6, 3, 1, '#f59e0b');
+    b.rect(5, 7, 5, 1, '#f59e0b');
+  } else {
+    b.rect(5, 3, 2, 5, '#8b93a7');
+    b.rect(8, 3, 2, 5, '#8b93a7');
+  }
+  b.outline('#1a1d2b');
+  return iconTexture(scene, `bubble.agent.${state}`, b);
+}
+
 /** Speech bubble with a small presentation screen: "in a meeting" (presence, not work). */
 export function meetingBubbleTexture(scene: Phaser.Scene): string {
   const b = new PixelBuffer(15, 14);

@@ -20,6 +20,20 @@ export interface AgentConfig {
   readonly model: string;
   /** Standing instructions added to every run (the employee's brief). */
   readonly systemInstructions: string;
+  /**
+   * Phase 2.6 — the employee's role brief, written by the founder and sent with
+   * every run. It shapes how the employee works; it can never grant a tool, a
+   * permission or an approval (the gateway decides those).
+   */
+  readonly objective: string;
+  readonly responsibilities: readonly string[];
+  readonly workingStyle: string;
+  /**
+   * Phase 2.7: open assignments this employee should hold at once before the
+   * founder is warned (a warning, never a block). The runtime itself runs one
+   * assignment at a time per employee.
+   */
+  readonly maxOpenAssignments: number;
   /** Longest a single run may take, in milliseconds. */
   readonly timeoutMs: number;
   /** Most model round trips (each may propose actions) in one run. */
@@ -37,6 +51,10 @@ export const AGENT_CONFIG_LIMITS = {
   maxTokens: { min: 1_000, max: 2_000_000 },
   maxCostUsd: { min: 0, max: 1_000 },
   systemInstructions: 8_000,
+  objective: 600,
+  workingStyle: 1_000,
+  responsibilities: { items: 12, item: 300 },
+  maxOpenAssignments: { min: 1, max: 20 },
   model: 200,
   provider: 64,
 } as const;

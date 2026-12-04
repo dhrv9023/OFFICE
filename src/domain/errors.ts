@@ -23,6 +23,8 @@ export type ConflictReason =
   | 'task_closed'
   /** A held or cancelled meeting is a closed record. */
   | 'meeting_closed'
+  /** A coordination plan in a state that does not allow this (Phase 2.7). */
+  | 'plan_closed'
   /** An approval request was already decided, cancelled or made stale. */
   | 'approval_closed'
   /** The same request ID was used for a different action. */
@@ -109,6 +111,7 @@ const ENTITY_LABELS: Record<EntityKind, string> = {
   project: 'Project',
   task: 'Task',
   run: 'Run',
+  plan: 'Coordination plan',
   activity: 'Activity event',
   notification: 'Notification',
   meeting: 'Meeting',

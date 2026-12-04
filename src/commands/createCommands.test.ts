@@ -205,6 +205,27 @@ describe('actors', () => {
       commands.updateAgentConfig(ghost, { employeeId: EMP.sarah, patch: { model: 'x' } }),
       commands.updateWorkspaceSettings(ghost, { patch: { approvalExpiryMinutes: 60 } }),
       commands.expireApprovals(ghost),
+      // Phase 2.7
+      commands.createPlan(ghost, { objective: 'X', projectId: project.id, assignments: [] }),
+      commands.updatePlan(ghost, { planId: 'cpl_0001', patch: { objective: 'X' } }),
+      commands.launchPlan(ghost, { planId: 'cpl_0001' }),
+      commands.cancelPlan(ghost, { planId: 'cpl_0001' }),
+      commands.closePlan(ghost, { planId: 'cpl_0001' }),
+      commands.updateDepartment(ghost, { departmentId: DEPT.design, patch: { objective: 'X' } }),
+      commands.recordMeetingDecision(ghost, { meetingId: 'mtg_0001', text: 'X' }),
+      commands.setMeetingObjective(ghost, { meetingId: 'mtg_0001', objective: 'X' }),
+      commands.addMeetingFollowUp(ghost, {
+        meetingId: 'mtg_0001',
+        task: { projectId: project.id, departmentId: DEPT.design, title: 'X' },
+      }),
+      commands.notify(ghost, {
+        key: 'k',
+        type: 'info',
+        title: 'X',
+        message: 'X',
+        relatedEntityId: null,
+      }),
+      commands.dismissNotification(ghost, { notificationId: 'ntf_0001' }),
     ];
 
     expect(results).toHaveLength(Object.keys(commands).length);

@@ -27,6 +27,7 @@ import {
 } from './execution';
 import { createReader, type Reader } from './reads';
 import { ACTION_HANDLERS, authorizeAction } from './registry';
+import * as coordination from './handlers/coordination';
 import type { CommandHandler } from './types';
 
 /** The minimal store surface commands need. Lets tests run against plain memory. */
@@ -185,6 +186,19 @@ export function createCommands({
     rejectRequest: decision('rejectRequest', rejectRequest),
     cancelRequest: decision('cancelRequest', cancelRequest),
     updateWorkspaceSettings: bind('updateWorkspaceSettings', h.updateWorkspaceSettings),
+    // Phase 2.7: coordinated work. Founder-only (workforce.coordinate / notification.manage);
+    // deliberately NOT business actions, so no AI employee can request them through the gateway.
+    createPlan: bind('createPlan', coordination.createPlan),
+    updatePlan: bind('updatePlan', coordination.updatePlan),
+    launchPlan: bind('launchPlan', coordination.launchPlan),
+    cancelPlan: bind('cancelPlan', coordination.cancelPlan),
+    closePlan: bind('closePlan', coordination.closePlan),
+    updateDepartment: bind('updateDepartment', coordination.updateDepartment),
+    recordMeetingDecision: bind('recordMeetingDecision', coordination.recordMeetingDecision),
+    setMeetingObjective: bind('setMeetingObjective', coordination.setMeetingObjective),
+    addMeetingFollowUp: bind('addMeetingFollowUp', coordination.addMeetingFollowUp),
+    notify: bind('notify', coordination.notify),
+    dismissNotification: bind('dismissNotification', coordination.dismissNotification),
     /** Closes approvals nobody decided in time (founder or system). Never applies anything. */
     expireApprovals: (actor: Actor) =>
       bind(

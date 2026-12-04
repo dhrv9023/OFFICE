@@ -16,11 +16,13 @@ import type { InteractionTarget } from '@/bridge/gameEvents';
 import { Avatar } from '@/components/Avatar';
 import { Button, IconButton } from '@/components/Button';
 import { cn } from '@/components/cn';
-import { StatusIndicator } from '@/components/StatusIndicator';
 import type { EmployeeId, RoomId } from '@/domain/ids';
 import { OFFICE_LAYOUT } from '@/domain/seed';
 import type { Room, WorkspaceState } from '@/domain/types';
-import { WORK_STATUS } from '@/features/common/presentation';
+
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
+import { useAgentPresence } from '@/features/common/useAgentPresence';
+import { displayStatus } from '@/features/common/presentation';
 import { selectEmployeeSummaries, type EmployeeSummary } from '@/stores/selectors';
 import { useWorkspace } from '@/stores/workspace';
 import { EmployeeProfile } from './EmployeeProfile';
@@ -107,7 +109,10 @@ function Overview({
   onSelectEmployee: (employeeId: EmployeeId) => void;
 }) {
   const room = OFFICE_LAYOUT.rooms.find((candidate) => candidate.id === roomId) ?? null;
-  const working = team.filter((member) => member.status === 'working').length;
+  const agentOf = useAgentPresence();
+  const working = team.filter(
+    (member) => displayStatus(member.status, agentOf(member.employee.id)).working,
+  ).length;
   const upcoming = Object.values(workspace.meetings).filter(
     (meeting) => meeting.status === 'scheduled',
   ).length;
@@ -161,10 +166,7 @@ function Overview({
                   <span className="block truncate text-sm font-medium">{employee.name}</span>
                   <span className="block truncate text-xs text-muted">{employee.role}</span>
                 </span>
-                <StatusIndicator
-                  tone={WORK_STATUS[status].tone}
-                  label={WORK_STATUS[status].label}
-                />
+                <EmployeeStatus employeeId={employee.id} status={status} />
               </button>
             </li>
           ))}
@@ -254,10 +256,7 @@ function Preview({
               {member.employee.role} · {member.department?.name}
             </p>
           </div>
-          <StatusIndicator
-            tone={WORK_STATUS[member.status].tone}
-            label={WORK_STATUS[member.status].label}
-          />
+          <EmployeeStatus employeeId={member.employee.id} status={member.status} />
         </div>
       );
     }
@@ -349,10 +348,7 @@ function RoomDetails({
                 <li key={employee.id} className="flex items-center gap-3 text-sm">
                   <Avatar avatarId={employee.avatarId} color={department.color} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{employee.name}</span>
-                  <StatusIndicator
-                    tone={WORK_STATUS[status].tone}
-                    label={WORK_STATUS[status].label}
-                  />
+                  <EmployeeStatus employeeId={employee.id} status={status} />
                 </li>
               ))}
             </ul>

@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bot,
   Building2,
   CalendarDays,
   FolderKanban,
@@ -20,6 +21,7 @@ export const ROUTES = {
   tasks: '/tasks',
   meetings: '/meetings',
   approvals: '/approvals',
+  runs: '/runs',
   activity: '/activity',
   settings: '/settings',
 } as const;
@@ -78,6 +80,13 @@ export const NAV_SECTIONS: readonly NavSection[] = [
         'Approvals',
         ShieldCheck,
         'Requests from AI employees, and the record of what they did.',
+      ),
+      item(
+        'Headquarters',
+        ROUTES.runs,
+        'Runs',
+        Bot,
+        'What each AI employee is doing now, and every assignment they worked on.',
       ),
     ],
   },

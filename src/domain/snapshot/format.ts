@@ -16,7 +16,7 @@ export const SNAPSHOT_FORMAT = 'project-hq-workspace';
  * Version of the data SHAPE inside a snapshot. Bump it whenever a domain type
  * changes in a way old data does not satisfy, and add a migration (migrations.ts).
  */
-export const SNAPSHOT_SCHEMA_VERSION = 8;
+export const SNAPSHOT_SCHEMA_VERSION = 9;
 
 /**
  * The saved workspace RECORD (schema v7+): business data only. Agent runs are in
@@ -71,6 +71,7 @@ export function toRecords(state: WorkspaceState): WorkspaceRecords {
     // Configurations hold no credentials (there is no field for them); exported as is.
     agentConfigs: Object.values(state.agentConfigs),
     messages: state.messages,
+    plans: state.plans,
     settings: state.settings,
   };
 }

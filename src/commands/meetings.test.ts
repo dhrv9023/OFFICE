@@ -53,6 +53,9 @@ describe('scheduleMeeting', () => {
       projectId: null,
       status: 'scheduled',
       notes: '',
+      objective: '',
+      decisions: [],
+      followUpTaskIds: [],
       createdAt: meeting.createdAt,
       updatedAt: meeting.createdAt,
     });

@@ -339,7 +339,10 @@ check(
   ),
 );
 await A.a.go('/approvals?tab=runs');
-await A.page.waitFor(`document.body.innerText.includes('Runs · 5')`);
+// Phase 2.6: the old Runs tab link redirects to the Runs page, which lists all 5.
+await A.page.waitFor(
+  `location.pathname === '/runs' && document.body.innerText.includes('History · 5')`,
+);
 await shoot(A, 'runs-after-migration-1280');
 // The migrated waiting run resumes after approval, in the UI.
 let mark = chats.length;

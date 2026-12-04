@@ -22,7 +22,13 @@ export function TopBar({ onOpenNavigation }: TopBarProps) {
   const projectName = useWorkspace((state) =>
     projectId ? state.projects[projectId]?.name : undefined,
   );
-  const page = projectMatch ? findNavItem(ROUTES.projects) : findNavItem(pathname);
+  // Detail pages sit under their section (Phase 2.6: a run under Runs).
+  const runMatch = matchPath(`${ROUTES.runs}/:runId`, pathname);
+  const page = projectMatch
+    ? findNavItem(ROUTES.projects)
+    : runMatch
+      ? findNavItem(ROUTES.runs)
+      : findNavItem(pathname);
   const Icon = page?.icon;
 
   return (

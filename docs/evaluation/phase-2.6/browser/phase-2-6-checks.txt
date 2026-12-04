@@ -1,0 +1,31 @@
+PASS  a new employee gets the recommended limits (24 turns, 200,000 tokens, 5 min)
+PASS  the configuration shows that limits are below the recommended values, with the evidence
+PASS  the founder applies the recommended limits and a role brief; nothing changes the access profile
+PASS  Alex’s assignment waits for the founder
+PASS  the role brief is in the prompt the model actually received, framed as granting nothing
+PASS  the office scene shows Alex waiting (hourglass) and Sarah working (typing), from the runs
+PASS  someone with no active work is not shown busy
+PASS  the employee panel shows the live assignment and the waiting proposal
+PASS  the Runs page lists both active runs with phase, waiting reason and budget
+PASS  the request shows that approving now would apply
+PASS  approved in tab B, the action executes exactly once in the run owned by tab A
+PASS  after the target changes, the preview says approving marks it out of date
+PASS  the stale approval applies nothing (the task is not cancelled), decided in the other tab
+PASS  a cancel from tab B reaches the owner; the run shows "Stopped by you" and a safe continue
+PASS  the task was created once, then the provider failed: the run failed with invalid_response
+PASS  the run detail explains it: category, what is already done (with the task ID), safe to continue
+PASS  continuing refuses the repeat: still exactly one task, no new approval, told what was done
+PASS  asking to continue again returns the same continuation (never a second run)
+PASS  the same run shows the same status and steps in both tabs
+PASS  the preview says the employee no longer holds the permission, and approval cannot override it
+PASS  the approval was refused as out of date and created nothing
+PASS  an empty reply is recorded and re-asked; the run then completes with the real answer
+PASS  reaching the turn limit stops the run with "Budget exhausted", 0 turns left, history kept
+PASS  a run whose tab reloaded mid-call is closed as interrupted and offers a safe continue
+PASS  a fresh tab reads the same run history from IndexedDB
+PASS  no failed save in tab A
+PASS  no failed save in tab B
+PASS  no failed save in tab C
+PASS  no credential-like text in the page or browser storage
+PASS  no console errors in any tab
+PASS  no horizontal overflow

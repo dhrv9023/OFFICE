@@ -17,8 +17,23 @@ import { createWorkspaceLifecycle, type WorkspaceLifecycle } from './workspaceLi
 
 export type { AgentGateway, Commands } from './createCommands';
 export type { Reader } from './reads';
-export type { ActionRequest, DecisionInput, DecisionOutcome, ExecutionOutcome } from './execution';
+export type {
+  ActionRequest,
+  ApprovalPreview,
+  DecisionInput,
+  DecisionOutcome,
+  ExecutionOutcome,
+} from './execution';
+export { previewApproval } from './execution';
 export type { AssignTaskInput } from './handlers/assignTask';
+export type {
+  CancelPlanInput,
+  NotifyInput,
+  PlanAssignmentInput,
+  PlanDraftInput,
+  UpdateDepartmentInput,
+  UpdatePlanInput,
+} from './handlers/coordination';
 export type { ChangeTaskStatusInput } from './handlers/changeTaskStatus';
 export type { CreateProjectInput } from './handlers/createProject';
 export type { CreateTaskInput } from './handlers/createTask';

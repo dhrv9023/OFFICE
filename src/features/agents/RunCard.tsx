@@ -96,6 +96,12 @@ export function RunCard({
           {employeeName ? `${employeeName} · ` : ''}
           <RelativeTime iso={run.startedAt} />
         </span>
+        <Link
+          to={`${ROUTES.runs}/${run.id}`}
+          className="rounded-sm text-xs font-medium text-accent-strong hover:underline"
+        >
+          Open run
+        </Link>
       </div>
       <p className="mt-2 font-medium break-words">{run.instruction}</p>
       <p className="mt-1 text-xs text-muted">

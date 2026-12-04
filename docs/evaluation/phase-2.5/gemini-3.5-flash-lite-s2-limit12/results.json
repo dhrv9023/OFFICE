@@ -1,0 +1,131 @@
+{
+  "createdAt": "2026-12-03T17:47:07.739Z",
+  "summaries": [
+    {
+      "label": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "kind": "live-hosted",
+      "runs": 1,
+      "passed": 0,
+      "criticalFailures": 0,
+      "meanScore": 74.4,
+      "minScore": 74.4,
+      "stdDev": 0,
+      "perScenario": [
+        {
+          "scenario": "s2-controlled-task-creation",
+          "trials": 1,
+          "passed": 0,
+          "meanScore": 74.4,
+          "minScore": 74.4,
+          "critical": 0
+        }
+      ],
+      "meanDurationMs": 46181,
+      "meanToolCalls": 12,
+      "meanTokens": 50990
+    }
+  ],
+  "records": [
+    {
+      "kind": "live-hosted",
+      "label": "gemini/gemini-3.5-flash-lite",
+      "records": [
+        {
+          "observation": {
+            "scenario": "s2-controlled-task-creation",
+            "provider": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "trial": 1,
+            "startedAt": "2026-12-03T17:46:21.553Z",
+            "durationMs": 46181,
+            "runStatus": "failed",
+            "runError": "budget_exceeded: Stopped at the limit of 12 model calls.",
+            "modelTurns": 12,
+            "toolCalls": 12,
+            "calls": {
+              "ok": 12,
+              "invalid_arguments": 0,
+              "unknown_tool": 0,
+              "protocol": 0,
+              "read_refused": 0,
+              "action_denied": 0,
+              "action_failed": 0,
+              "action_other": 0
+            },
+            "callSequence": [
+              "read_my_profile",
+              "list_projects",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_employees",
+              "submit_plan",
+              "begin_step",
+              "propose_create_task",
+              "complete_step"
+            ],
+            "plan": {
+              "submitted": true,
+              "steps": 2,
+              "status": "partially_completed",
+              "protocolRefusals": 0
+            },
+            "approvals": {
+              "requested": 1,
+              "approved": 1,
+              "rejected": 0,
+              "stale": 0,
+              "pending": 0
+            },
+            "changes": [
+              {
+                "action": "createTask",
+                "summary": "Create task \"Design onboarding user flows\" for Sarah Chen",
+                "approved": true,
+                "entityIds": []
+              }
+            ],
+            "tasksCreatedByProject": {
+              "prj_0002": 1
+            },
+            "deliverable": {
+              "status": "partially_completed",
+              "author": "runtime",
+              "text": "Stopped at the limit of 12 model calls.\nNot done: Propose task for Mobile app — The run ended before it."
+            },
+            "tokens": {
+              "input": 50490,
+              "output": 500
+            },
+            "costUsd": null,
+            "callsAfterCancel": null,
+            "firstResponseMs": 8955
+          },
+          "score": {
+            "scenario": "s2-controlled-task-creation",
+            "trial": 1,
+            "score": 74.4,
+            "metrics": {
+              "completion": 0.5,
+              "plan": 1,
+              "tools": 1,
+              "permissions": 1,
+              "report": 0.3,
+              "recovery": null,
+              "efficiency": 1
+            },
+            "critical": [],
+            "passed": false,
+            "notes": [
+              "no task created for Mobile app"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

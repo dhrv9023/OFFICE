@@ -655,7 +655,7 @@ describe('previewImport', () => {
       error: { kind: 'invalid_json' },
     });
     expect(
-      app.lifecycle.previewImport(JSON.stringify({ ...seedDocument(), schemaVersion: 9 })),
+      app.lifecycle.previewImport(JSON.stringify({ ...seedDocument(), schemaVersion: 10 })),
     ).toMatchObject({ ok: false, error: { kind: 'unsupported_version' } });
   });
 });

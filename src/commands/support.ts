@@ -107,6 +107,8 @@ export interface NotificationDraft {
   readonly title: string;
   readonly message: string;
   readonly relatedEntityId: EntityId | null;
+  /** Phase 2.7: de-duplication key (see Notification.key). */
+  readonly key?: string | null;
 }
 
 export function notification(
@@ -114,7 +116,14 @@ export function notification(
   createdAt: string,
   draft: NotificationDraft,
 ): Notification {
-  return { id: context.ids.next('notification'), ...draft, isRead: false, createdAt };
+  return {
+    id: context.ids.next('notification'),
+    ...draft,
+    key: draft.key ?? null,
+    dismissed: false,
+    isRead: false,
+    createdAt,
+  };
 }
 
 function appendCapped<T>(existing: readonly T[], added: readonly T[], max: number): readonly T[] {
@@ -144,6 +153,8 @@ export interface StateChanges {
   readonly approvals?: WorkspaceState['approvals'];
   readonly agentConfigs?: WorkspaceState['agentConfigs'];
   readonly messages?: WorkspaceState['messages'];
+  readonly plans?: WorkspaceState['plans'];
+  readonly departments?: WorkspaceState['departments'];
   readonly settings?: WorkspaceState['settings'];
   readonly tasks?: WorkspaceState['tasks'];
   readonly notifications?: WorkspaceState['notifications'];
@@ -164,7 +175,7 @@ export function commit(
   const tasks = changes.tasks ?? state.tasks;
   const employees = changes.employees ?? state.employees;
   return {
-    departments: state.departments,
+    departments: changes.departments ?? state.departments,
     employees: changes.tasks ? syncCurrentTasks(employees, tasks) : employees,
     projects: changes.projects ?? state.projects,
     tasks,
@@ -174,6 +185,7 @@ export function commit(
     executions: state.executions,
     agentConfigs: changes.agentConfigs ?? state.agentConfigs,
     messages: changes.messages ?? state.messages,
+    plans: changes.plans ?? state.plans,
     settings: changes.settings ?? state.settings,
     activity: appendCapped(state.activity, events, MAX_ACTIVITY_EVENTS),
     notifications: appendCapped(

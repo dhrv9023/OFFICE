@@ -1,10 +1,7 @@
-import { Link } from 'react-router';
-import { ROUTES } from '@/app/navigation';
 import { Badge } from '@/components/Badge';
-import type { TaskId } from '@/domain/ids';
+import { claimedChanges } from '@/domain/rules/claims';
 import type { Deliverable } from '@/domain/types';
-import { useTaskLink } from '@/features/tasks/taskLink';
-import { useWorkspace } from '@/stores/workspace';
+import { EntityRef } from '@/features/runs/EntityRef';
 import { DELIVERABLE_STATUS, STEP_STATUS, toolLabel } from './runPresentation';
 
 /**
@@ -15,6 +12,12 @@ import { DELIVERABLE_STATUS, STEP_STATUS, toolLabel } from './runPresentation';
  */
 export function DeliverableView({ deliverable }: { deliverable: Deliverable }) {
   const status = DELIVERABLE_STATUS[deliverable.status];
+  // Phase 2.6: with no executed change at all, a claimed change is not backed by the records.
+  const unverified = deliverable.actions.some((action) => action.status === 'succeeded')
+    ? []
+    : claimedChanges(
+        [deliverable.summary, ...deliverable.findings, ...deliverable.recommendations].join('\n'),
+      );
   return (
     <section aria-label="Deliverable" className="mt-3 rounded-md border border-line p-2.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -36,6 +39,12 @@ export function DeliverableView({ deliverable }: { deliverable: Deliverable }) {
         <Items title="Recommendations" items={deliverable.recommendations} />
         <Items title="Outstanding" items={deliverable.outstanding} />
       </div>
+      {unverified.length > 0 ? (
+        <p role="note" className="mt-2 rounded-md bg-danger/10 px-2.5 py-2 text-xs">
+          <span className="font-medium text-danger">Not verified: </span>
+          the report claims a change (“{unverified[0]}”) but no change by this run was executed.
+        </p>
+      ) : null}
 
       <h5 className="mt-3 text-xs font-semibold text-muted">Evidence</h5>
       {deliverable.actions.length === 0 ? (
@@ -50,7 +59,9 @@ export function DeliverableView({ deliverable }: { deliverable: Deliverable }) {
               <span className="text-xs break-words">
                 {toolLabel(action.action)}: {action.summary}
               </span>
-              <EntityLinks ids={action.entityIds} />
+              {action.status === 'succeeded'
+                ? action.entityIds.map((id) => <EntityRef key={id} id={id} />)
+                : null}
             </li>
           ))}
         </ul>
@@ -87,50 +98,5 @@ function Items({ title, items }: { title: string; items: readonly string[] }) {
         ))}
       </ul>
     </div>
-  );
-}
-
-/** Links to the tasks and projects an action touched, when they still exist. */
-function EntityLinks({ ids }: { ids: readonly string[] }) {
-  const { open } = useTaskLink();
-  const tasks = useWorkspace((state) => state.tasks);
-  const projects = useWorkspace((state) => state.projects);
-  return (
-    <>
-      {ids.map((id) => {
-        if (id.startsWith('task_')) {
-          const task = tasks[id as TaskId];
-          return task ? (
-            <button
-              key={id}
-              type="button"
-              className="rounded-sm text-xs font-medium text-accent-strong hover:underline"
-              onClick={() => {
-                open(task.id);
-              }}
-            >
-              {task.title}
-            </button>
-          ) : (
-            <span key={id} className="text-xs text-muted">
-              (task no longer exists)
-            </span>
-          );
-        }
-        if (id.startsWith('prj_')) {
-          const project = projects[id as keyof typeof projects];
-          return project ? (
-            <Link
-              key={id}
-              to={`${ROUTES.projects}/${id}`}
-              className="rounded-sm text-xs font-medium text-accent-strong hover:underline"
-            >
-              {project.name}
-            </Link>
-          ) : null;
-        }
-        return null;
-      })}
-    </>
   );
 }

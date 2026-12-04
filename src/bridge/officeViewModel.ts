@@ -1,11 +1,13 @@
 import type { DepartmentId, EmployeeId } from '@/domain/ids';
 import { deriveEmployeeStatus } from '@/domain/rules/employeeStatus';
+import { deriveAgentPresence, type AgentPresence } from '@/domain/rules/runInsight';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
 import type {
   EmployeeWorkStatus,
   Facing,
   Meeting,
   OfficeLayout,
+  Run,
   TileCoord,
   WorkspaceState,
 } from '@/domain/types';
@@ -22,6 +24,12 @@ export interface OfficeEmployee {
   /** Department colour, e.g. "#e879f9" (shirt colour). */
   readonly color: string;
   readonly status: EmployeeWorkStatus;
+  /**
+   * Phase 2.6: what they are doing as an AI employee, from the run store and
+   * their access (running, waiting for the founder, suspended), or null. Shown
+   * over the task status: a running assignment is real work in progress.
+   */
+  readonly agent: AgentPresence;
   /**
    * Where they are: at their desk, or in a meeting the founder has started.
    * Derived from meetings only (never from the clock); the game just shows it.
@@ -70,6 +78,7 @@ export function buildOfficeViewModel(
   state: WorkspaceState,
   layout: OfficeLayout,
   selectedEmployeeId: EmployeeId | null,
+  runs: readonly Pick<Run, 'employeeId' | 'status'>[] = [],
 ): OfficeViewModel {
   const tasks = Object.values(state.tasks);
   const meetings = Object.values(state.meetings);
@@ -88,6 +97,7 @@ export function buildOfficeViewModel(
       departmentId: employee.departmentId,
       color: state.departments[employee.departmentId]?.color ?? '#9ca5b8',
       status: deriveEmployeeStatus(employee.id, tasks),
+      agent: deriveAgentPresence(employee.id, runs, state.accessProfiles[employee.id]),
       presence: presence.kind,
       seat: chair?.seat ?? desk.seat,
       facing: chair?.facing ?? desk.facing,
@@ -108,6 +118,7 @@ export function sameOfficeViewModel(a: OfficeViewModel, b: OfficeViewModel): boo
     return (
       employee.id === other.id &&
       employee.status === other.status &&
+      employee.agent === other.agent &&
       employee.presence === other.presence &&
       employee.seat.col === other.seat.col &&
       employee.seat.row === other.seat.row &&

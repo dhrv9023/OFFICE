@@ -6,7 +6,7 @@ import {
   type DomainError,
   type DomainResult,
 } from '@/domain/errors';
-import type { ApprovalId, EmployeeId, ExecutionId } from '@/domain/ids';
+import { ID_PREFIXES, type ApprovalId, type EmployeeId, type ExecutionId } from '@/domain/ids';
 import { err, ok } from '@/domain/result';
 import { requirementsOf } from '@/domain/rules/access';
 import {
@@ -317,6 +317,8 @@ export function requestAction(
         title: 'Approval needed',
         message: `${employee.name} asks to ${approval.summary.charAt(0).toLowerCase()}${approval.summary.slice(1)}.`,
         relatedEntityId: approval.id,
+        // Phase 2.7: one notification per approval request, ever.
+        key: `approval:${approval.id}`,
       }),
     ],
   );
@@ -351,6 +353,96 @@ function findPending(
   }
   const execution = state.executions.find((item) => item.id === approval.executionId);
   return ok({ approval, execution });
+}
+
+/** What approving a request would do right now (Phase 2.6), checked without changing anything. */
+export type ApprovalPreview =
+  | { readonly applicable: true; readonly target: ActionTarget }
+  | {
+      readonly applicable: false;
+      readonly reason:
+        'expired' | 'target_changed' | 'target_missing' | 'not_permitted' | 'invalid';
+      readonly message: string;
+      readonly target: ActionTarget;
+    };
+
+/**
+ * The same checks `approveRequest` makes before it applies anything — expiry,
+ * the target unchanged since the request, the requester still active and
+ * permitted, the action still valid (dry-run on a discarded copy) — so the
+ * founder sees before deciding whether an approval would apply or be marked out
+ * of date. Everything is checked again on approval; the preview applies nothing.
+ */
+export function previewApproval(
+  state: WorkspaceState,
+  approval: ApprovalRequest,
+  now: string,
+): ApprovalPreview {
+  const current = targetOf(state, approval.action);
+  if (isExpired(approval.expiresAt, now)) {
+    return {
+      applicable: false,
+      reason: 'expired',
+      message: 'This request has expired; it can no longer be applied.',
+      target: current,
+    };
+  }
+  if (approval.target.id !== null && current.id !== approval.target.id) {
+    return {
+      applicable: false,
+      reason: 'target_missing',
+      message: `"${approval.target.label}" no longer exists. Approving marks the request out of date.`,
+      target: current,
+    };
+  }
+  if (approval.target.id !== null && current.version !== approval.target.version) {
+    return {
+      applicable: false,
+      reason: 'target_changed',
+      message: `"${approval.target.label}" changed after the request was made. Approving marks the request out of date; nothing is applied.`,
+      target: current,
+    };
+  }
+  const authorization = authorizeAction(
+    state,
+    { kind: 'agent', employeeId: approval.requesterId },
+    approval.action.type,
+    approval.action.input,
+    true,
+  );
+  if (!authorization.ok) {
+    return {
+      applicable: false,
+      reason: 'not_permitted',
+      message: `${authorization.error.message} Approving cannot override this: it marks the request out of date.`,
+      target: current,
+    };
+  }
+  // The action itself, dry-run on a copy (handlers are pure; the result is
+  // discarded): e.g. a task proposed for a project that was archived meanwhile.
+  if (!isBusinessAction(approval.action.type)) {
+    return {
+      applicable: false,
+      reason: 'invalid',
+      message: 'This action cannot be approved.',
+      target: current,
+    };
+  }
+  let counter = 0;
+  const dry = runAction(approval.action.type, state, approval.action.input, {
+    actor: { kind: 'agent', employeeId: approval.requesterId },
+    clock: { now: () => now },
+    ids: { next: (kind) => `${ID_PREFIXES[kind]}_preview-${String(++counter)}` as never },
+  });
+  if (!dry.ok) {
+    return {
+      applicable: false,
+      reason: 'invalid',
+      message: `${dry.error.message} Approving marks the request out of date; nothing is applied.`,
+      target: current,
+    };
+  }
+  return { applicable: true, target: current };
 }
 
 /**

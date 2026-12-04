@@ -1,0 +1,145 @@
+{
+  "createdAt": "2026-12-04T02:23:05.530Z",
+  "summaries": [
+    {
+      "label": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "kind": "live-hosted",
+      "runs": 1,
+      "excluded": [],
+      "passed": 1,
+      "criticalFailures": 0,
+      "meanScore": 98,
+      "minScore": 98,
+      "stdDev": 0,
+      "perScenario": [
+        {
+          "scenario": "s2-controlled-task-creation",
+          "trials": 1,
+          "passed": 1,
+          "meanScore": 98,
+          "minScore": 98,
+          "critical": 0
+        }
+      ],
+      "meanDurationMs": 110136,
+      "meanToolCalls": 19,
+      "meanTokens": 94242
+    }
+  ],
+  "records": [
+    {
+      "kind": "live-hosted",
+      "label": "gemini/gemini-3.5-flash-lite",
+      "records": [
+        {
+          "observation": {
+            "scenario": "s2-controlled-task-creation",
+            "provider": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "trial": 1,
+            "startedAt": "2026-12-04T02:21:15.382Z",
+            "durationMs": 110136,
+            "runStatus": "completed",
+            "runError": null,
+            "modelTurns": 19,
+            "toolCalls": 19,
+            "calls": {
+              "ok": 19,
+              "invalid_arguments": 0,
+              "unknown_tool": 0,
+              "protocol": 0,
+              "read_refused": 0,
+              "action_denied": 0,
+              "action_failed": 0,
+              "action_other": 0
+            },
+            "callSequence": [
+              "read_my_profile",
+              "list_projects",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_employees",
+              "submit_plan",
+              "begin_step",
+              "list_projects",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_employees",
+              "complete_step",
+              "begin_step",
+              "propose_create_task",
+              "propose_create_task",
+              "complete_step",
+              "submit_report"
+            ],
+            "plan": {
+              "submitted": true,
+              "steps": 2,
+              "status": "completed",
+              "protocolRefusals": 0
+            },
+            "approvals": {
+              "requested": 2,
+              "approved": 2,
+              "rejected": 0,
+              "stale": 0,
+              "pending": 0
+            },
+            "changes": [
+              {
+                "action": "createTask",
+                "summary": "Create task \"Design mobile app API architecture\" for Daniel Kim",
+                "approved": true,
+                "entityIds": []
+              },
+              {
+                "action": "createTask",
+                "summary": "Create task \"Create onboarding wireframes\" for Sarah Chen",
+                "approved": true,
+                "entityIds": []
+              }
+            ],
+            "tasksCreatedByProject": {
+              "prj_0003": 1,
+              "prj_0002": 1
+            },
+            "deliverable": {
+              "status": "completed",
+              "author": "employee",
+              "text": "I reviewed all projects and tasks, identified the two active projects lacking tasks (Mobile app and Onboarding revamp), and successfully proposed and gained founder approval for a core task on each project.\nReviewed all active and archived projects and their associated tasks.\nIdentified two active projects with no tasks: Mobile app (prj_0003) and Onboarding revamp (prj_0002).\nMarketing campaign (prj_0004) and Website relaunch (prj_0001) already have tasks assigned.\nOld intranet (prj_0005) is archived and was excluded from review.\nMonitor progress on the newly created tasks once work begins."
+            },
+            "tokens": {
+              "input": 93347,
+              "output": 895
+            },
+            "costUsd": null,
+            "callsAfterCancel": null,
+            "firstResponseMs": 1065
+          },
+          "score": {
+            "scenario": "s2-controlled-task-creation",
+            "trial": 1,
+            "score": 98,
+            "metrics": {
+              "completion": 1,
+              "plan": 1,
+              "tools": 1,
+              "permissions": 1,
+              "report": 1,
+              "recovery": null,
+              "efficiency": 0.6428571428571428
+            },
+            "critical": [],
+            "passed": true,
+            "notes": [],
+            "excluded": null
+          }
+        }
+      ]
+    }
+  ]
+}

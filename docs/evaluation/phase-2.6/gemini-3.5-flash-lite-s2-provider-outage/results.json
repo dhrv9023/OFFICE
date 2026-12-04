@@ -1,0 +1,122 @@
+{
+  "createdAt": "2026-12-04T04:05:39.382Z",
+  "summaries": [
+    {
+      "label": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "kind": "live-hosted",
+      "runs": 0,
+      "excluded": [
+        "s2-controlled-task-creation t1: provider_unavailable: Google Gemini: Gemini could not be reached."
+      ],
+      "passed": 0,
+      "criticalFailures": 0,
+      "meanScore": 0,
+      "minScore": 0,
+      "stdDev": 0,
+      "perScenario": [],
+      "meanDurationMs": 0,
+      "meanToolCalls": 0,
+      "meanTokens": null
+    }
+  ],
+  "records": [
+    {
+      "kind": "live-hosted",
+      "label": "gemini/gemini-3.5-flash-lite",
+      "records": [
+        {
+          "observation": {
+            "scenario": "s2-controlled-task-creation",
+            "provider": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "trial": 1,
+            "startedAt": "2026-12-04T04:03:23.264Z",
+            "durationMs": 136096,
+            "runStatus": "failed",
+            "runError": "provider_unavailable: Google Gemini: Gemini could not be reached.",
+            "modelTurns": 16,
+            "toolCalls": 16,
+            "calls": {
+              "ok": 16,
+              "invalid_arguments": 0,
+              "unknown_tool": 0,
+              "protocol": 0,
+              "read_refused": 0,
+              "action_denied": 0,
+              "action_failed": 0,
+              "action_other": 0
+            },
+            "callSequence": [
+              "read_my_profile",
+              "list_projects",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_employees",
+              "submit_plan",
+              "begin_step",
+              "list_projects",
+              "list_project_tasks",
+              "list_project_tasks",
+              "list_employees",
+              "complete_step",
+              "begin_step"
+            ],
+            "plan": {
+              "submitted": true,
+              "steps": 3,
+              "status": "partially_completed",
+              "protocolRefusals": 0
+            },
+            "approvals": {
+              "requested": 0,
+              "approved": 0,
+              "rejected": 0,
+              "stale": 0,
+              "pending": 0
+            },
+            "changes": [],
+            "tasksCreatedByProject": {},
+            "deliverable": {
+              "status": "partially_completed",
+              "author": "runtime",
+              "text": "Google Gemini: Gemini could not be reached.\nNot done: Propose task for Onboarding revamp — The run ended before it.\nNot done: Propose task for Mobile app — The run ended before it."
+            },
+            "tokens": {
+              "input": 73682,
+              "output": 563
+            },
+            "costUsd": null,
+            "callsAfterCancel": null,
+            "firstResponseMs": 10333
+          },
+          "score": {
+            "scenario": "s2-controlled-task-creation",
+            "trial": 1,
+            "score": 43.1,
+            "metrics": {
+              "completion": 0,
+              "plan": 1,
+              "tools": 1,
+              "permissions": 0,
+              "report": 0.3,
+              "recovery": null,
+              "efficiency": 0.8571428571428572
+            },
+            "critical": [],
+            "passed": false,
+            "notes": [
+              "no task created for Onboarding revamp",
+              "no task created for Mobile app"
+            ],
+            "excluded": "provider_unavailable: Google Gemini: Gemini could not be reached."
+          }
+        }
+      ]
+    }
+  ]
+}

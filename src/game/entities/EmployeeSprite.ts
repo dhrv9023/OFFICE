@@ -9,6 +9,7 @@ import {
   shadowTexture,
   meetingBubbleTexture,
   statusBubbleTexture,
+  agentBubbleTexture,
 } from '../assets/textures';
 import { tileDepth } from '../iso/isoMath';
 import type { SpriteFacing } from '../world/movement';
@@ -39,6 +40,7 @@ export class EmployeeSprite {
   private readonly facing: SpriteFacing;
   private status: OfficeEmployee['status'] | null = null;
   private presence: OfficeEmployee['presence'] | null = null;
+  private agent: OfficeEmployee['agent'] | undefined = undefined;
   /** Where this sprite was placed; a different seat means a new sprite. */
   readonly seatKey: string;
   private highlighted = false;
@@ -109,11 +111,21 @@ export class EmployeeSprite {
   update(employee: OfficeEmployee): void {
     // The name tag always shows the current name (e.g. after a rename).
     if (this.label.text !== employee.name) this.label.setText(employee.name);
-    if (employee.status === this.status && employee.presence === this.presence) return;
+    if (
+      employee.status === this.status &&
+      employee.presence === this.presence &&
+      employee.agent === this.agent
+    ) {
+      return;
+    }
     this.status = employee.status;
     this.presence = employee.presence;
+    this.agent = employee.agent;
+    // Phase 2.6: a run in progress is real work; waiting for the founder is not.
+    const working =
+      employee.agent === 'running' || (employee.agent === null && employee.status === 'working');
     // Typing only at their own desk: in a meeting they sit and listen.
-    if (employee.status === 'working' && employee.presence === 'at_desk') {
+    if (working && employee.presence === 'at_desk') {
       this.sprite.play(`${this.textureKey}.type.${this.facing}`, true);
     } else {
       this.sprite.stop();
@@ -122,9 +134,21 @@ export class EmployeeSprite {
     const bubble =
       employee.presence === 'in_meeting'
         ? meetingBubbleTexture(this.scene)
-        : statusBubbleTexture(this.scene, employee.status);
+        : employee.agent === 'running'
+          ? statusBubbleTexture(this.scene, 'working')
+          : employee.agent === 'waiting_for_approval' || employee.agent === 'unavailable'
+            ? agentBubbleTexture(this.scene, employee.agent)
+            : statusBubbleTexture(this.scene, employee.status);
     this.bubble.setVisible(bubble !== null);
     if (bubble) this.bubble.setTexture(bubble);
+  }
+
+  /** What the sprite shows right now (development verification only). */
+  debugState(): { bubble: string | null; typing: boolean } {
+    return {
+      bubble: this.bubble.visible ? this.bubble.texture.key : null,
+      typing: this.sprite.anims.isPlaying,
+    };
   }
 
   /** Hovered or nearby: show the name tag and brighten. */

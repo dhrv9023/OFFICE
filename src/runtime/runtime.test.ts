@@ -206,6 +206,32 @@ describe('lifecycle', () => {
     h.expectConsistent();
   });
 
+  it('asks again after an empty reply, a bounded number of times (Phase 2.5)', async () => {
+    const empty = (): ModelResponse => ({
+      ...say(''),
+      usage: { inputTokens: 10, outputTokens: 17 },
+    });
+    const { provider, seen } = scripted([
+      empty,
+      () => tools(call('read_my_tasks')),
+      () => say('Read.'),
+    ]);
+    const run = runOf(await runtimeWith(provider).start(EMP.ryan, 'Look at your work.'));
+    expect(run.status).toBe('completed');
+    expect(run.result).toBe('Read.');
+    expect(run.steps.filter((item) => item.name === 'empty_reply')).toHaveLength(1);
+    // The re-ask names the real tools, so a model that invented one can recover.
+    const notice = nth(seen, 1).messages.at(-1);
+    expect(notice).toMatchObject({ role: 'user' });
+    expect(notice?.role === 'user' ? notice.content : '').toMatch(/read_my_tasks/);
+    // Only twice: a model that keeps replying with nothing ends instead of looping.
+    const silent = scripted([empty, empty, empty, empty]);
+    const ended = runOf(await runtimeWith(silent.provider).start(EMP.ryan, 'Look again.'));
+    expect(ended.steps.filter((item) => item.name === 'empty_reply')).toHaveLength(2);
+    expect(silent.seen).toHaveLength(3);
+    expect(nth(seen, 0).system).toMatch(/Today is \d{4}-\d{2}-\d{2}\./);
+  });
+
   it('uses one validated lifecycle for live and stored runs', () => {
     expect(canTransition('waiting_for_approval', 'running')).toBe(true);
     expect(canTransition('completed', 'running')).toBe(false);
@@ -300,9 +326,10 @@ describe('lifecycle', () => {
     expect(run).toMatchObject({ status: 'completed', result: 'Done after waiting.' });
     expect(run.steps.filter((step) => step.name === 'provider_retry')).toHaveLength(2);
     const stuck = scripted([busy, busy, busy, busy]);
+    // Phase 2.6: the run says which kind of provider failure ended it.
     expect(runOf(await runtimeWith(stuck.provider).start(EMP.ryan, 'Work.'))).toMatchObject({
       status: 'failed',
-      error: { code: 'provider_error' },
+      error: { code: 'rate_limited' },
     });
     // The provider's own retry-after wins over a shorter planned delay.
     const later = scripted([

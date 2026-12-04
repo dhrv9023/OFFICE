@@ -9,10 +9,10 @@ import { Card } from '@/components/Card';
 import { cn } from '@/components/cn';
 import { DepartmentMark } from '@/components/Marks';
 import { Page, Section } from '@/components/Page';
-import { StatusIndicator } from '@/components/StatusIndicator';
 import type { EmployeeId } from '@/domain/ids';
 import type { Department, WorkspaceState } from '@/domain/types';
 import { TASK_STATUS, WORK_STATUS } from '@/features/common/presentation';
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { useTaskLink } from '@/features/tasks/taskLink';
 import {
   selectDepartmentOverview,
@@ -320,11 +320,10 @@ function EmployeeCard({
             {employee.name}
           </h3>
           <p className="mt-0.5 text-sm break-words text-muted">{employee.role}</p>
-          <StatusIndicator
+          <EmployeeStatus
+            employeeId={employee.id}
+            status={status}
             variant="pill"
-            tone={WORK_STATUS[status].tone}
-            label={WORK_STATUS[status].label}
-            pulse={status === 'working'}
             className="mt-2 -ml-0.5"
           />
         </div>

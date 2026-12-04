@@ -565,11 +565,17 @@ export function toolsFor(
   options: { planning?: boolean } = {},
 ): ToolDefinition[] {
   const held = new Set(permissions.map((entry) => entry.split(':')[0]));
-  return TOOL_REGISTRY.filter((tool) =>
+  const allowed = TOOL_REGISTRY.filter((tool) =>
     tool.category === 'plan'
       ? options.planning === true
       : tool.permission !== null && held.has(tool.permission),
-  ).map((tool) => tool.definition);
+  );
+  // On an assignment the planning tools come first: the plan is the first thing
+  // the model must produce, and small models favour the top of the list (Phase 2.5).
+  return [
+    ...allowed.filter((tool) => tool.category === 'plan'),
+    ...allowed.filter((tool) => tool.category !== 'plan'),
+  ].map((tool) => tool.definition);
 }
 
 /** What the model is told when a read is refused: never whether the thing exists. */

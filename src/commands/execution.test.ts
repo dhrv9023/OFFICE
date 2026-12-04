@@ -4,6 +4,7 @@ import { defaultGrants } from '@/domain/rules/access';
 import { USER_ACTOR, type RequestedAction, type WorkspaceState } from '@/domain/types';
 import { DEPT, EMP } from '@/test/factories';
 import { createHarness, expectError, present, unwrap, type Harness } from '@/test/harness';
+import { previewApproval } from './execution';
 
 /*
  * The execution pipeline for AI employees: requests, approvals, the execution
@@ -232,9 +233,19 @@ describe('approvals', () => {
 
   it('marks a request stale if its target changed, and applies nothing', () => {
     const { approval } = requestDelete();
+    const now = approval.createdAt;
+    // Phase 2.6: the preview shows, before deciding, that approval would apply…
+    expect(previewApproval(h.state(), approval, now)).toMatchObject({ applicable: true });
     unwrap(
       h.commands.updateTask(USER_ACTOR, { taskId: sarahsTask, patch: { title: 'Design hero' } }),
     );
+    // …and, once the target changed, that it would not — without changing anything.
+    const before = h.state();
+    expect(previewApproval(before, approval, now)).toMatchObject({
+      applicable: false,
+      reason: 'target_changed',
+    });
+    expect(h.state()).toBe(before);
     const decided = unwrap(h.commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
     expect(decided.approval.status).toBe('stale');
     expect(decided.approval.decisionNote).toContain('changed after the request was made');
@@ -242,11 +253,51 @@ describe('approvals', () => {
     expect(h.state().tasks[sarahsTask]?.title).toBe('Design hero');
   });
 
+  it('previews a request that is no longer valid (project archived), exactly as approval decides', () => {
+    const outcome = unwrap(
+      h.gatewayFor(EMP.alex).request(
+        {
+          type: 'createTask',
+          input: {
+            projectId,
+            departmentId: DEPT.management,
+            title: 'Launch checklist',
+            assigneeId: EMP.alex,
+          },
+        },
+        { requestId: 'c-1', reason: 'Needed.' },
+      ),
+    );
+    const approval = present(outcome.approval, 'approval request');
+    expect(previewApproval(h.state(), approval, approval.createdAt)).toMatchObject({
+      applicable: true,
+    });
+    unwrap(h.commands.updateProject(USER_ACTOR, { projectId, patch: { status: 'archived' } }));
+    const before = h.state();
+    const preview = previewApproval(before, approval, approval.createdAt);
+    expect(preview).toMatchObject({ applicable: false, reason: 'invalid' });
+    // The dry run changed nothing and used no real IDs.
+    expect(h.state()).toBe(before);
+    const decided = unwrap(h.commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
+    expect(decided.approval.status).toBe('stale');
+    expect(Object.values(h.state().tasks).some((task) => task.title === 'Launch checklist')).toBe(
+      false,
+    );
+  });
+
   it('marks a request stale if the requester lost the permission meanwhile', () => {
     const { approval } = requestDelete();
     unwrap(
       h.commands.updateAccessProfile(USER_ACTOR, { employeeId: EMP.alex, status: 'suspended' }),
     );
+    expect(previewApproval(h.state(), approval, approval.createdAt)).toMatchObject({
+      applicable: false,
+      reason: 'not_permitted',
+    });
+    expect(previewApproval(h.state(), approval, '2999-01-01T00:00:00.000Z')).toMatchObject({
+      applicable: false,
+      reason: 'expired',
+    });
     const decided = unwrap(h.commands.approveRequest(USER_ACTOR, { approvalId: approval.id }));
     expect(decided.approval.status).toBe('stale');
     expect(h.state().tasks[sarahsTask]).toBeDefined();

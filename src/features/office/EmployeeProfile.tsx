@@ -12,28 +12,23 @@ import {
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { ROUTES } from '@/app/navigation';
 import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { Button, IconButton } from '@/components/Button';
 import { cn } from '@/components/cn';
-import { StatusIndicator } from '@/components/StatusIndicator';
 import { RelativeTime } from '@/components/time';
 import { OFFICE_LAYOUT } from '@/domain/seed';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
-import {
-  isOpenMeeting,
-  isTerminalRunStatus,
-  isTerminalStatus,
-  type Run,
-  type Task,
-  type WorkspaceState,
-} from '@/domain/types';
-import { formatDeadline, TASK_STATUS, WORK_STATUS } from '@/features/common/presentation';
+import { isOpenMeeting, isTerminalStatus, type Task, type WorkspaceState } from '@/domain/types';
+import { formatDeadline, TASK_STATUS } from '@/features/common/presentation';
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { AgentConfigDialog } from '@/features/agents/AgentConfigDialog';
 import { AgentRunPanel } from '@/features/agents/AgentRunPanel';
-import { DELIVERABLE_STATUS, RUN_STATUS } from '@/features/agents/runPresentation';
+import { RUN_PHASE } from '@/features/agents/runPresentation';
+import type { EmployeeId } from '@/domain/ids';
+import { useWorkspace } from '@/stores/workspace';
 import { TalkPanel } from '@/features/agents/TalkPanel';
 import { AccessDialog } from '@/features/employees/AccessDialog';
 import { RenameEmployeeDialog } from '@/features/employees/RenameEmployeeDialog';
@@ -48,6 +43,7 @@ import { TaskFormDialog } from '@/features/tasks/TaskFormDialog';
 import type { EmployeeSummary } from '@/stores/selectors';
 import { Section } from './inspectorParts';
 import { useRuns } from '@/stores/runs';
+import { describeRunActivity } from '@/domain/rules/runInsight';
 
 const MEETING_ROOM = OFFICE_LAYOUT.rooms.find((room) => room.kind === 'meeting');
 const RECENT_ACTIVITY = 5;
@@ -92,13 +88,6 @@ export function EmployeeProfile({
   const [dialog, setDialog] = useState<Dialog>(null);
   const [panel, setPanel] = useState<'talk' | 'work' | null>(null);
   const { employee, department, status } = member;
-  // Only this employee's latest run (a stored reference: no re-render for others' runs).
-  const latestRun = useRuns((all) => {
-    for (let index = all.length - 1; index >= 0; index -= 1) {
-      if (all[index]?.employeeId === employee.id) return all[index];
-    }
-    return undefined;
-  });
   const close = () => {
     setDialog(null);
   };
@@ -200,11 +189,10 @@ export function EmployeeProfile({
             <p className="text-sm text-muted">
               {employee.role} · {department?.name}
             </p>
-            <StatusIndicator
+            <EmployeeStatus
+              employeeId={employee.id}
+              status={status}
               variant="pill"
-              tone={WORK_STATUS[status].tone}
-              label={WORK_STATUS[status].label}
-              pulse={status === 'working'}
               className="mt-2 -ml-0.5"
             />
             {view.presence.kind === 'in_meeting' ? (
@@ -306,9 +294,8 @@ export function EmployeeProfile({
       <Section title="AI employee">
         <p className="text-sm text-muted">
           {config?.provider ? `${config.provider} · ${config.model}` : 'No AI provider configured.'}
-          {latestRun ? <> · Last run: {RUN_STATUS[latestRun.status].label.toLowerCase()}</> : null}
         </p>
-        {latestRun?.origin === 'instruction' ? <AssignmentSummary run={latestRun} /> : null}
+        <WorkforcePanel employeeId={employee.id} />
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Button
             icon={Bot}
@@ -483,38 +470,79 @@ function ActivityList({ activity }: { activity: WorkspaceState['activity'] }) {
 }
 
 /**
- * The latest assignment at a glance (Phase 2.4): what it was, how its plan
- * stands (counted from the recorded steps), and its deliverable's status. The
- * full plan and evidence are in the Instruct panel.
+ * Phase 2.6: what this employee is doing as an AI employee, from the run store
+ * and the approvals: the live run (phase, step, waiting reason), proposals
+ * waiting for the founder, and recent runs, each linking to its full record.
  */
-function AssignmentSummary({ run }: { run: Run }) {
-  const steps = run.plan?.steps ?? [];
-  const count = (...statuses: string[]) =>
-    steps.filter((step) => statuses.includes(step.status)).length;
-  const done = count('completed');
-  const failed = count('failed');
-  const open = count('pending', 'ready', 'running', 'awaiting_approval');
-  const deliverable = run.deliverable ? DELIVERABLE_STATUS[run.deliverable.status] : null;
+function WorkforcePanel({ employeeId }: { employeeId: EmployeeId }) {
+  const runs = useRuns((all) => all);
+  const pending = useWorkspace(
+    (state) =>
+      state.approvals.filter(
+        (approval) => approval.requesterId === employeeId && approval.status === 'pending',
+      ).length,
+  );
+  const own = runs
+    .filter((run) => run.employeeId === employeeId)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const live = own.find((run) => describeRunActivity(run).live);
+  const activity = live ? describeRunActivity(live) : null;
+  const recent = own.filter((run) => run !== live).slice(0, 3);
   return (
-    <div
-      className="mt-2 rounded-md bg-surface-raised px-2.5 py-2 text-xs"
-      aria-label="Latest assignment"
-    >
-      <p className="truncate font-medium" title={run.instruction}>
-        {isTerminalRunStatus(run.status) ? 'Latest assignment' : 'Current assignment'}:{' '}
-        {run.instruction}
-      </p>
-      <p className="mt-0.5 text-muted">
-        {steps.length === 0
-          ? 'No plan.'
-          : `Plan: ${String(done)} completed · ${String(open)} pending · ${String(failed)} failed`}
-        {deliverable ? (
-          <>
-            {' · '}
-            <Badge tone={deliverable.tone}>{deliverable.label}</Badge>
-          </>
-        ) : null}
-      </p>
+    <div className="mt-3 flex flex-col gap-2 text-xs" aria-label="AI work">
+      {live && activity ? (
+        <div className="rounded-md border border-line px-2.5 py-2">
+          <p className="font-medium">
+            Now: {RUN_PHASE[activity.phase].label}
+            {activity.currentStep ? ` · step “${activity.currentStep.title}”` : ''}
+          </p>
+          <p className="mt-0.5 truncate text-muted" title={live.instruction}>
+            {live.instruction}
+          </p>
+          {activity.waitingReason ? <p className="mt-0.5">{activity.waitingReason}</p> : null}
+          <Link
+            to={`${ROUTES.runs}/${live.id}`}
+            className="mt-1 inline-block rounded-sm font-medium text-accent-strong hover:underline"
+          >
+            Open the run
+          </Link>
+        </div>
+      ) : (
+        <p className="text-muted">Not working on an assignment right now.</p>
+      )}
+      {pending > 0 ? (
+        <p>
+          {pending} proposal{pending === 1 ? '' : 's'} waiting for you ·{' '}
+          <Link
+            to={ROUTES.approvals}
+            className="rounded-sm font-medium text-accent-strong hover:underline"
+          >
+            Decide
+          </Link>
+        </p>
+      ) : null}
+      {recent.length > 0 ? (
+        <div>
+          <p className="font-medium text-muted">Recent runs</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {recent.map((run) => (
+              <li key={run.id} className="flex min-w-0 items-baseline gap-2">
+                <Link
+                  to={`${ROUTES.runs}/${run.id}`}
+                  className="min-w-0 flex-1 truncate rounded-sm font-medium text-accent-strong hover:underline"
+                  title={run.instruction}
+                >
+                  {run.instruction}
+                </Link>
+                <span className="shrink-0 text-muted">
+                  {RUN_PHASE[describeRunActivity(run).phase].label} ·{' '}
+                  <RelativeTime iso={run.startedAt} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -3,3 +3,5 @@ dist
 coverage
 package-lock.json
 .claude
+# Recorded benchmark evidence: kept exactly as written
+docs/evaluation

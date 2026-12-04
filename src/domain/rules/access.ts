@@ -311,6 +311,20 @@ export function requirementsOf(
       return workspace('agent.configure');
     case 'updateWorkspaceSettings':
       return workspace('settings.manage');
+    // Phase 2.7: founder only. No employee holds this permission; none can be granted it.
+    case 'createPlan':
+    case 'updatePlan':
+    case 'launchPlan':
+    case 'cancelPlan':
+    case 'closePlan':
+    case 'updateDepartment':
+    case 'recordMeetingDecision':
+    case 'setMeetingObjective':
+    case 'addMeetingFollowUp':
+      return workspace('workforce.coordinate');
+    case 'notify':
+    case 'dismissNotification':
+      return workspace('notification.manage');
     case 'expireApprovals':
       // Housekeeping: the founder's app (or the system on its behalf); never an employee.
       return ok([

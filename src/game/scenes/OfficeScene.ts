@@ -296,13 +296,23 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /** Founder position and camera state, for development diagnostics and browser tests. */
-  debugState(): { col: number; row: number; zoom: number; fps: number } | null {
+  debugState(): {
+    col: number;
+    row: number;
+    zoom: number;
+    fps: number;
+    employees: Record<string, { bubble: string | null; typing: boolean }>;
+  } | null {
     if (!this.created) return null;
     return {
       col: this.founder.col,
       row: this.founder.row,
       zoom: this.cameras.main.zoom,
       fps: this.game.loop.actualFps,
+      // Phase 2.6: what each sprite actually shows, for browser verification.
+      employees: Object.fromEntries(
+        [...this.employees].map(([id, sprite]) => [id, sprite.debugState()]),
+      ),
     };
   }
 

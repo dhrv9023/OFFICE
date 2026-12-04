@@ -115,6 +115,9 @@ export const scheduleMeeting: CommandHandler<ScheduleMeetingInput, Meeting> = (
     projectId,
     status: 'scheduled',
     notes: '',
+    objective: '',
+    decisions: [],
+    followUpTaskIds: [],
     createdAt: now,
     updatedAt: now,
   };

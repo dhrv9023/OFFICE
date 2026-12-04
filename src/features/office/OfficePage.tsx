@@ -9,6 +9,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import type { EmployeeId, RoomId } from '@/domain/ids';
 import { OFFICE_LAYOUT } from '@/domain/seed';
 import { useUiStore } from '@/stores/uiStore';
+import { useRuns } from '@/stores/runs';
 import { useWorkspace } from '@/stores/workspace';
 import { OfficeCanvas } from './OfficeCanvas';
 import { OfficeInspector } from './OfficeInspector';
@@ -20,6 +21,8 @@ import { OfficeInspector } from './OfficeInspector';
  */
 export function OfficePage() {
   const workspace = useWorkspace((state) => state);
+  // Phase 2.6: the office shows real AI work (runs), not just task status.
+  const runs = useRuns((list) => list);
   const selectedEmployeeId = useUiStore((state) => state.selectedEmployeeId);
   const [roomId, setRoomId] = useState<RoomId | null>(null);
   const [nearby, setNearby] = useState<{ target: InteractionTarget; label: string } | null>(null);
@@ -28,8 +31,8 @@ export function OfficePage() {
   // Keep the same view-model object while nothing the office shows has changed,
   // so unrelated workspace updates never reach the scene.
   const next = useMemo(
-    () => buildOfficeViewModel(workspace, OFFICE_LAYOUT, selectedEmployeeId),
-    [workspace, selectedEmployeeId],
+    () => buildOfficeViewModel(workspace, OFFICE_LAYOUT, selectedEmployeeId, runs),
+    [workspace, selectedEmployeeId, runs],
   );
   const [view, setView] = useState<OfficeViewModel>(next);
   if (view !== next && !sameOfficeViewModel(view, next)) setView(next);

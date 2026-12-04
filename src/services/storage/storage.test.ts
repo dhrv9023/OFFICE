@@ -41,6 +41,8 @@ const runRecord = (id: string, fields: Partial<Run> = {}): Run => ({
   instruction: `Instruction ${id}`,
   messageId: null,
   retryOf: null,
+  continuesRunId: null,
+  link: null,
   status: 'completed',
   providerId: 'gemini',
   model: 'm',

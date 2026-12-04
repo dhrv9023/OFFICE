@@ -200,6 +200,8 @@ describe('two tabs, one workspace (Phase 2.2)', () => {
         instruction: 'Recorded by B',
         messageId: null,
         retryOf: null,
+        continuesRunId: null,
+        link: null,
         status: 'preparing',
         providerId: null,
         model: '',
@@ -280,6 +282,8 @@ const recordedRun = (tab: Tab, fields: Partial<Run>) => {
     instruction: 'Recorded directly',
     messageId: null,
     retryOf: null,
+    continuesRunId: null,
+    link: null,
     status: 'preparing' as const,
     providerId: null,
     model: '',
@@ -396,7 +400,7 @@ describe('two tabs: failure and recovery cases (Phase 2.2)', () => {
     const ended = await a.runtime.start(EMP.ryan, 'Work.');
     expect(ended.ok && ended.run).toMatchObject({
       status: 'failed',
-      error: { code: 'provider_error' },
+      error: { code: 'provider_unavailable' },
     });
     await b.settle();
     expect(latestRun(c).status).toBe('failed');

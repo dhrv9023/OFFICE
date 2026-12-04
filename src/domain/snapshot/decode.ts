@@ -27,6 +27,7 @@ import {
   RUN_STEP_STATUSES,
   type ModelMessage,
   type Run,
+  type RunLink,
   type RunStep,
   PLAN_STEP_STATUSES,
   DELIVERABLE_STATUSES,
@@ -39,7 +40,13 @@ import type { WorkspaceSettings } from '../types/settings';
 import type { ActorId } from '../types/actor';
 import type { Department } from '../types/department';
 import type { Employee } from '../types/employee';
-import { MEETING_STATUSES, type Meeting } from '../types/meeting';
+import { MEETING_STATUSES, type Meeting, type MeetingDecision } from '../types/meeting';
+import {
+  PLAN_STATUSES,
+  type CoordinationPlan,
+  type PlanAssignment,
+  type PlanAuthor,
+} from '../types/coordination';
 import { NOTIFICATION_TYPES, type Notification } from '../types/notification';
 import { PRIORITIES } from '../types/priority';
 import { PROJECT_CATEGORIES, PROJECT_STATUSES, type Project } from '../types/project';
@@ -125,6 +132,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * A field added after records were first written (Phase 2.6): a record written
+ * before it existed has no such key and gets `fallback`; a present value must
+ * still be valid. Used instead of a schema bump for purely additive fields.
+ */
+const ADDED_FIELD = Symbol('added');
+type AddedField<T> = Decoder<T> & { readonly [ADDED_FIELD]: T };
+const added = <T>(decoder: Decoder<T>, fallback: T): AddedField<T> =>
+  Object.assign<Decoder<T>, { [ADDED_FIELD]: T }>(
+    (value, path, issues) => decoder(value, path, issues),
+    { [ADDED_FIELD]: fallback },
+  );
+
 const shape =
   <T extends object>(fields: { readonly [K in keyof T]-?: Decoder<T[K]> }): Decoder<T> =>
   (value, path, issues) => {
@@ -132,6 +152,11 @@ const shape =
     const result: Record<string, unknown> = {};
     let valid = true;
     for (const key of Object.keys(fields) as (keyof T & string)[]) {
+      const field = fields[key] as Decoder<T[typeof key]> & { [ADDED_FIELD]?: unknown };
+      if (!(key in value) && ADDED_FIELD in field) {
+        result[key] = field[ADDED_FIELD];
+        continue;
+      }
       if (!(key in value)) {
         fail(issues, `${path}.${key}`, 'is missing');
         valid = false;
@@ -154,9 +179,16 @@ const entityId: Decoder<EntityId> = (value, path, issues) =>
   isId('employee', value) ||
   isId('project', value) ||
   isId('task', value) ||
-  isId('approval', value)
+  isId('approval', value) ||
+  isId('meeting', value) ||
+  isId('run', value) ||
+  isId('plan', value)
     ? value
-    : fail(issues, path, 'must be a department, employee, project, task or approval ID');
+    : fail(
+        issues,
+        path,
+        'must be a department, employee, project, task, approval, meeting, run or plan ID',
+      );
 
 const deadline: Decoder<string | null> = (value, path, issues) => {
   const result = validateDeadline(value);
@@ -169,6 +201,8 @@ const department = shape<Department>({
   description: text,
   color: text,
   roomId: id('room'),
+  objective: text,
+  leadId: nullable(id('employee')),
 });
 
 const employee = shape<Employee>({
@@ -230,6 +264,9 @@ const meeting = shape<Meeting>({
   projectId: nullable(id('project')),
   status: oneOf(MEETING_STATUSES),
   notes: text,
+  objective: text,
+  decisions: list(shape<MeetingDecision>({ id: text, text, recordedAt: timestamp })),
+  followUpTaskIds: list(id('task')),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
@@ -253,6 +290,8 @@ const notification = shape<Notification>({
   type: oneOf(NOTIFICATION_TYPES),
   relatedEntityId: nullable(entityId),
   isRead: flag,
+  key: nullable(text),
+  dismissed: flag,
   createdAt: timestamp,
 });
 
@@ -332,6 +371,10 @@ const agentConfig = shape<AgentConfig>({
   provider: nullable(text),
   model: text,
   systemInstructions: text,
+  objective: added(text, ''),
+  responsibilities: added(list(text), []),
+  workingStyle: added(text, ''),
+  maxOpenAssignments: finite,
   timeoutMs: finite,
   maxIterations: finite,
   maxTokens: finite,
@@ -452,6 +495,60 @@ const deliverable = shape<Deliverable>({
   createdAt: timestamp,
 });
 
+/** Phase 2.7: what a run was started for. */
+const runLink: Decoder<RunLink> = (value, path, issues) => {
+  if (isPlainObject(value) && value.kind === 'assignment') {
+    return shape<Extract<RunLink, { kind: 'assignment' }>>({
+      kind: oneOf(['assignment'] as const),
+      planId: id('plan'),
+      assignmentId: text,
+    })(value, path, issues);
+  }
+  if (isPlainObject(value) && value.kind === 'meeting_preparation') {
+    return shape<Extract<RunLink, { kind: 'meeting_preparation' }>>({
+      kind: oneOf(['meeting_preparation'] as const),
+      meetingId: id('meeting'),
+    })(value, path, issues);
+  }
+  return fail(issues, path, 'must be an assignment or meeting-preparation link');
+};
+
+const planAssignment = shape<PlanAssignment>({
+  id: text,
+  title: text,
+  instructions: text,
+  employeeId: id('employee'),
+  departmentId: id('department'),
+  priority: oneOf(PRIORITIES),
+  deadline,
+  dependsOn: list(text),
+  taskId: nullable(id('task')),
+});
+
+const planAuthor: Decoder<PlanAuthor> = (value, path, issues) => {
+  if (isPlainObject(value) && value.kind === 'founder') return { kind: 'founder' };
+  return shape<Extract<PlanAuthor, { kind: 'coordinator' }>>({
+    kind: oneOf(['coordinator'] as const),
+    employeeId: id('employee'),
+    providerId: text,
+    model: text,
+  })(value, path, issues);
+};
+
+const coordinationPlan = shape<CoordinationPlan>({
+  id: id('plan'),
+  objective: text,
+  instructions: text,
+  projectId: nullable(id('project')),
+  status: oneOf(PLAN_STATUSES),
+  author: planAuthor,
+  assignments: list(planAssignment),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  launchedAt: nullable(timestamp),
+  endedAt: nullable(timestamp),
+});
+
 const run = shape<Run>({
   id: id('run'),
   employeeId: id('employee'),
@@ -459,6 +556,8 @@ const run = shape<Run>({
   instruction: text,
   messageId: nullable(id('message')),
   retryOf: nullable(id('execution')),
+  continuesRunId: added(nullable(id('run')), null),
+  link: added(nullable(runLink), null),
   status: oneOf(RUN_STATUSES),
   providerId: nullable(text),
   model: text,
@@ -497,6 +596,7 @@ const workspaceRecords = shape<WorkspaceRecords>({
   executions: list(execution),
   agentConfigs: list(agentConfig),
   messages: list(message),
+  plans: list(coordinationPlan),
   settings,
 });
 

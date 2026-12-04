@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
     "provider-service": "node --env-file-if-exists=.env server/main.ts",
-    "test:live": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run src/providers/providers.live.test.ts"
+    "test:live": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run src/providers/providers.live.test.ts",
+    "bench:live": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run src/evaluation/benchmark.live.test.ts --silent=false"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",

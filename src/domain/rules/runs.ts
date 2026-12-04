@@ -157,6 +157,7 @@ export function checkRunUpdate(previous: Run | undefined, next: Run): DomainResu
     previous.employeeId !== next.employeeId ||
     previous.origin !== next.origin ||
     previous.instruction !== next.instruction ||
+    previous.continuesRunId !== next.continuesRunId ||
     previous.startedAt !== next.startedAt
   ) {
     return err(conflict('run_transition', 'A run’s identity cannot change.'));

@@ -1,7 +1,14 @@
 import { CheckCircle2, ShieldCheck, XCircle } from 'lucide-react';
 import { useId, useMemo, useState, type SyntheticEvent } from 'react';
-import { useSearchParams } from 'react-router';
-import { commands } from '@/commands';
+import { Navigate, useSearchParams } from 'react-router';
+import { ROUTES } from '@/app/navigation';
+import { commands, previewApproval } from '@/commands';
+import { Link } from 'react-router';
+import { cn } from '@/components/cn';
+import type { ProjectId, TaskId } from '@/domain/ids';
+import { EntityRef } from '@/features/runs/EntityRef';
+import { PROJECT_STATUS, TASK_STATUS } from '@/features/common/presentation';
+import { systemClock } from '@/services/clock';
 import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { Button } from '@/components/Button';
@@ -19,14 +26,13 @@ import { errorTitle } from '@/features/common/commandFeedback';
 import { useWorkspace } from '@/stores/workspace';
 import { describeInput } from './describeInput';
 import { ExecutionLog } from './ExecutionLog';
-import { RunsLog } from './RunsLog';
 import { APPROVAL_STATUS } from './statusLabels';
 import { useRuns } from '@/stores/runs';
 import { PERMISSIONS } from '@/domain/types';
 import { toolLabel } from '@/features/agents/runPresentation';
 import { toolForAction } from '@/app/agentRuntime';
 
-type Tab = 'requests' | 'runs' | 'log';
+type Tab = 'requests' | 'log';
 
 /**
  * The founder's control room for AI employees: requests that need a decision,
@@ -34,15 +40,16 @@ type Tab = 'requests' | 'runs' | 'log';
  */
 export function ApprovalsPage() {
   const workspace = useWorkspace((state) => state);
-  const runCount = useRuns((runs) => runs.length);
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tab: Tab = requested === 'log' || requested === 'runs' ? requested : 'requests';
+  const tab: Tab = requested === 'log' ? requested : 'requests';
   const pending = workspace.approvals.filter((approval) => approval.status === 'pending');
   const decided = [...workspace.approvals]
     .filter((approval) => approval.status !== 'pending')
     .sort((a, b) => (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt));
 
+  // Phase 2.6: runs have their own page; the old tab link still works.
+  if (requested === 'runs') return <Navigate to={ROUTES.runs} replace />;
   return (
     <Page
       title="Approvals"
@@ -63,11 +70,6 @@ export function ApprovalsPage() {
                 tab === 'requests' ? (
                   <Requests pending={pending} decided={decided} workspace={workspace} />
                 ) : null,
-            },
-            {
-              id: 'runs',
-              label: `Runs · ${String(runCount)}`,
-              content: tab === 'runs' ? <RunsLog workspace={workspace} /> : null,
             },
             {
               id: 'log',
@@ -193,6 +195,9 @@ function RequestCard({
         </div>
       </div>
       <RequestOrigin approval={approval} />
+      {approval.status === 'pending' ? (
+        <BeforeYouDecide approval={approval} workspace={workspace} />
+      ) : null}
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-muted">Their reason</dt>
@@ -395,6 +400,93 @@ function RequestOrigin({ approval }: { approval: ApprovalRequest }) {
       ) : null}
       {tool ? <span>Tool: {toolLabel(tool.name)}</span> : null}
       {permission ? <span>Permission: {permission}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * Phase 2.6: what approving would do right now, checked read-only with the same
+ * rules as the approval itself (target unchanged, requester still permitted,
+ * not expired), the target as it is now, and the evidence the employee had
+ * gathered before proposing. Approval never overrides a failed check.
+ */
+function BeforeYouDecide({
+  approval,
+  workspace,
+}: {
+  approval: ApprovalRequest;
+  workspace: WorkspaceState;
+}) {
+  const preview = previewApproval(workspace, approval, systemClock.now());
+  const run = useRuns((runs) =>
+    runs.find(
+      (item) =>
+        item.pendingExecutionIds.includes(approval.executionId) ||
+        item.steps.some((step) => step.executionId === approval.executionId),
+    ),
+  );
+  const proposedAt =
+    run?.steps.findIndex((step) => step.executionId === approval.executionId) ?? -1;
+  const reads = run
+    ? run.steps
+        .slice(0, proposedAt < 0 ? undefined : proposedAt)
+        .filter((step) => step.kind === 'read' && step.status === 'ok')
+    : [];
+  const targetId = approval.target.id;
+  const task = targetId ? workspace.tasks[targetId as TaskId] : undefined;
+  const project = targetId ? workspace.projects[targetId as ProjectId] : undefined;
+  const now = task
+    ? `Task, now ${TASK_STATUS[task.status].label.toLowerCase()}`
+    : project
+      ? `Project, now ${PROJECT_STATUS[project.status].label.toLowerCase()}`
+      : targetId
+        ? 'No longer exists'
+        : 'Something new (nothing existing is changed)';
+  return (
+    <div className="mt-4 rounded-lg border border-line p-3 text-sm" aria-label="Before you decide">
+      <p className="text-xs font-medium text-muted">Before you decide</p>
+      <dl className="mt-1.5 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+        <div className="min-w-0">
+          <dt className="text-xs text-muted">Target</dt>
+          <dd className="mt-0.5 break-words">
+            {targetId ? <EntityRef id={targetId} /> : approval.target.label}
+            <span className="block text-xs text-muted">{now}</span>
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted">If you approve now</dt>
+          <dd
+            className={cn(
+              'mt-0.5 break-words',
+              preview.applicable ? 'text-success' : 'text-warning',
+            )}
+          >
+            {preview.applicable
+              ? `It applies: unchanged since the request, and ${workspace.employees[approval.requesterId]?.name ?? 'the employee'} still holds the permission.`
+              : preview.message}
+          </dd>
+        </div>
+        <div className="min-w-0 sm:col-span-2">
+          <dt className="text-xs text-muted">Evidence gathered before proposing</dt>
+          <dd className="mt-0.5 break-words">
+            {run ? (
+              <>
+                {reads.length === 0
+                  ? 'Nothing was read first. '
+                  : `Read ${[...new Set(reads.map((step) => toolLabel(step.name).toLowerCase()))].join(', ')} first. `}
+                <Link
+                  to={`${ROUTES.runs}/${run.id}`}
+                  className="rounded-sm font-medium text-accent-strong hover:underline"
+                >
+                  Open the run
+                </Link>
+              </>
+            ) : (
+              'No run record found for this request.'
+            )}
+          </dd>
+        </div>
+      </dl>
     </div>
   );
 }

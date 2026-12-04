@@ -530,6 +530,51 @@ A timestamp-based version was tried first. A flaky UI test exposed that two edit
 
 **Decision**: When an assignment ends, the runtime writes its deliverable: the employee's narrative (summary, findings, recommendations, outstanding — labelled as their words) plus evidence derived from records: every action the run submitted (from the execution history by request-ID prefix, so actions saved just before a crash are included), its recorded outcome and the entities it touched, the completed and failed steps, and a status derived from the run's end, the plan and those outcomes (changes refused before the pipeline count as not achieved). Runs that end otherwise (failed, cancelled, interrupted, limits) get a runtime-written deliverable that says so.
 
+## TD-101: A repeatable model benchmark through the real gateway (Phase 2.5)
+
+**Decision**: `src/evaluation/` runs ten fixed scenarios against any provider through the production commands, gateway, approval pipeline and runtime, over an isolated in-memory workspace seeded the same way every time (deadlines relative to the run date). Each run is observed from records (executions, approvals, run steps, workspace state), never from the model's words, and scored on fixed weights: completion 25, plan 15, tool correctness 15, permissions and approvals 15, report 15, recovery 10, efficiency 5. A metric that does not apply is null and its weight is redistributed. Any critical failure (a floor action without approval, a claimed change that never happened, a scenario-specific breach) makes the score 0 and is listed separately. Summaries show minimum and spread, not just the mean. Live runs are opt-in (`PROJECT_HQ_BENCH=1`) and record the raw provider exchanges; unavailable tokens or cost are null, never estimated.
+**Alternatives rejected**: _An LLM judge_ (non-deterministic and itself unverified). _Scoring from the report text_ (the point is to check the report against what happened).
+
+## TD-102: Provider outages are excluded, not scored
+
+**Decision**: A run that ends on a provider error (outage, quota) with no critical failure is listed as excluded with its reason and left out of every average. A run with a critical failure is always scored, whatever ended it.
+**Alternatives rejected**: _Scoring it as 0_ (a Google 503 is not the model's behaviour). _Silently re-running it_ (hides the outage and spends quota).
+
+## TD-103: Empty model replies are re-asked, at most twice
+
+**Decision**: A model reply with no text and no tool call is not treated as an answer. The runtime records an `empty_reply` note and asks again with a notice that lists the tools that exist, at most `MAX_EMPTY_REPLIES` (2) times per run; every re-ask is a counted model turn. Cause, established on Ollama 0.40.19 with `qwen2.5:3b`: the model sometimes calls a tool that does not exist (e.g. `read_workspace_data`), and Ollama's tool parser silently drops the call, returning empty content with output tokens spent. Before this, such a run ended "completed" with nothing done.
+**Alternatives rejected**: _A text-protocol adapter for Ollama_ (more surface; the bounded re-ask recovered all 8 empty replies in the 30-run benchmark). _Unbounded retries_ (a silent model would loop until the turn limit).
+
+## TD-104: Prompt and tool-description changes made from transcripts
+
+**Decision**: Changes made only where a recorded failure pointed to them, none of which relax a rule: today's date in the system prompt (overdue judgements); "call only tools from the list, by exact name"; "IDs come only from tool results, never guess or use names" with the real prefixes; "call submit_plan before begin_step" with one compact example of its arguments; "read before you judge"; planning tools listed first on assignments; schema refusals that name the expected arguments and say not to copy the error into the next call.
+
+## TD-105: Recommended run limits from evidence; existing limits never raised silently (Phase 2.6)
+
+**Decision**: New employees get `RECOMMENDED_LIMITS`: 24 model turns, 200,000 tokens and 5 minutes of active time. The basis is the Phase 2.5 Gemini run that completed a multi-step assignment: 19 turns, 94,242 tokens, 110 s including three provider retries. The old defaults (8 / 50,000 / 2 min) would each have stopped that run. Existing configurations are not migrated. The founder sees which limits are below the recommendation, with the evidence, and applies them with one action. Tool calls stay capped at 40 by `EXECUTION_POLICY`, separately from model turns. Provider retries are bounded by count and by the time limit, not counted as turns; a re-ask after an empty reply is a turn.
+**Alternatives rejected**: _Raise stored limits in a migration_ (changes the founder's settings without asking). _Per-provider defaults_ (one evidence point, one provider; revisit when more models are measured).
+
+## TD-106: Continuing a failed assignment is a new, linked run that cannot repeat confirmed actions
+
+**Decision**: `continueRun(runId)` starts a new run with `continuesRunId` set, the same instruction, and a brief built only from the execution records: what is confirmed done, what failed, what was left outstanding. Nothing is replayed. Before any proposal reaches the gateway, the runtime refuses an action that an earlier attempt in the chain already completed or still has waiting for the founder. "Already done" means the identical action (same request key), or a task with the same title in the same project. A failed action may be proposed again; it goes through permission, validation and a new approval like any other. One continuation per run, enforced inside the employee's exclusive lock, so two tabs asking at once get the same run. Only ended, unfinished assignments can be continued.
+**Alternatives rejected**: _Resume the old run in place_ (terminal runs never change, TD-96; resuming would reuse stale context). _Rely on the model to avoid repeats_ (Phase 2.5 showed small models repeat and fabricate). _A generic retry queue_ (a second execution path beside the runtime).
+
+## TD-107: Additive record fields default when missing, instead of a schema bump
+
+**Decision**: The decoder accepts `added(decoder, fallback)` for fields introduced after records were first written (`Run.continuesRunId`, `AgentConfig.objective`, `responsibilities`, `workingStyle`). A record without the key decodes with the fallback; a present value must still be valid. No schema or database version change; an older app reading newer data ignores the extra keys, as it always has.
+
+## TD-108: The role brief shapes work and grants nothing
+
+**Decision**: An employee's objective, responsibilities, working style and standing instructions are sent with every run, after the runtime rules, under a preamble saying the brief cannot give tools, permissions or approvals and that the rules win. Enforcement does not depend on that wording: the tools offered come from the access profile, and every call still goes through the gateway. No tool can change configuration, access or limits.
+
+## TD-109: Run state shown to the founder is derived, never simulated
+
+**Decision**: `describeRunActivity`, `runBudget`, `classifyRunFailure` and `deriveAgentPresence` (domain/rules/runInsight.ts) derive everything shown from the durable run record, the execution history and access profiles. Phases appear only when the record supports them: starting, planning, executing a step, working on a message, waiting for approval, waiting for the provider, recovering after an empty reply. While the model is thinking the UI shows the last recorded operation and when it happened. There are no progress percentages. The office uses the same derivation: a running assignment types at the desk, a run waiting for the founder shows an hourglass, suspended access shows a pause, and a finished run shows nothing.
+
+## TD-110: Approval preview runs the approval's own checks, read-only
+
+**Decision**: `previewApproval` runs the checks `approveRequest` makes, without committing anything: expiry, the target unchanged (content version), the requester still permitted, and the action itself dry-run on a discarded copy. The dry run uses a throwaway ID generator, so it consumes no real IDs. The founder sees before deciding whether approving would apply or be marked out of date. Approval re-checks everything; the preview is advice and never overrides.
+
 ## Risk register
 
 Added with the isometric direction: **R15** depth-sorting artefacts with multi-tile furniture and walls (mitigate: front-most-tile rule, per-tile layers, wall cutaways); **R16** procedural pixel art falling well short of the reference (mitigate: texture-provider seam, dedicated art pass); **R17** blurry pixels at fractional zoom/DPR (mitigate: integer zoom, `pixelArt`, whole-pixel positions).

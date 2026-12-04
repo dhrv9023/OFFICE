@@ -2,6 +2,7 @@ import type { DepartmentId, EmployeeId, MeetingId, ProjectId, TaskId } from '../
 import type { ActivityEvent } from './activity';
 import type { AccessProfile, ApprovalRequest, Execution } from './access';
 import type { AgentConfig } from './agentConfig';
+import type { CoordinationPlan } from './coordination';
 import type { Message } from './message';
 import type { WorkspaceSettings } from './settings';
 import type { Department } from './department';
@@ -44,6 +45,8 @@ export interface WorkspaceState {
   readonly agentConfigs: EntityMap<EmployeeId, AgentConfig>;
   /** Founder ↔ employee messages, oldest first (Phase 2.0). */
   readonly messages: readonly Message[];
+  /** Coordinated objectives and their assignments, oldest first (Phase 2.7). */
+  readonly plans: readonly CoordinationPlan[];
   /** Workspace-wide policy set by the founder (Phase 2.1). */
   readonly settings: WorkspaceSettings;
 }

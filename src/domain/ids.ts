@@ -15,6 +15,7 @@ export const ID_PREFIXES = {
   execution: 'exe',
   message: 'msg',
   run: 'run',
+  plan: 'cpl',
   room: 'room',
   desk: 'desk',
 } as const;
@@ -28,6 +29,7 @@ export type EmployeeId = Id<'employee'>;
 export type ProjectId = Id<'project'>;
 export type TaskId = Id<'task'>;
 export type ActivityEventId = Id<'activity'>;
+export type PlanId = Id<'plan'>;
 export type NotificationId = Id<'notification'>;
 export type MeetingId = Id<'meeting'>;
 export type ApprovalId = Id<'approval'>;
@@ -38,7 +40,9 @@ export type RoomId = Id<'room'>;
 export type DeskId = Id<'desk'>;
 
 /** IDs a notification may point at. */
-export type EntityId = DepartmentId | EmployeeId | ProjectId | TaskId | ApprovalId;
+/** Things an activity event or notification can point at (Phase 2.7: meetings, runs and plans too). */
+export type EntityId =
+  DepartmentId | EmployeeId | ProjectId | TaskId | ApprovalId | MeetingId | RunId | PlanId;
 
 /**
  * The only way new IDs are minted. Production uses a random implementation

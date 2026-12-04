@@ -7,6 +7,7 @@ import type {
   RunStepStatus,
 } from '@/domain/types';
 import type { PlanStatus } from '@/domain/rules/plans';
+import type { RunPhase } from '@/domain/rules/runInsight';
 
 /** How run states are shown: always written out, never colour alone. */
 export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone; live: boolean }> = {
@@ -64,7 +65,7 @@ export const DELIVERABLE_STATUS: Record<DeliverableStatus, { label: string; tone
   partially_completed: { label: 'Partially completed', tone: 'warning' },
   failed: { label: 'Not achieved', tone: 'danger' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },
-  waiting_for_approval: { label: 'Waiting for you', tone: 'warning' },
+  waiting_for_approval: { label: 'Blocked: waiting for your decision', tone: 'warning' },
 };
 
 /** Tool names as the founder reads them. */
@@ -107,6 +108,7 @@ export function toolLabel(name: string): string {
     iteration_limit: 'Iteration limit',
     max_tokens: 'Output limit',
     provider_retry: 'Provider busy',
+    empty_reply: 'Empty reply',
   };
   return known[name] ?? name.replaceAll('_', ' ');
 }
@@ -122,3 +124,19 @@ export function formatDuration(ms: number): string {
     ? `${String(seconds)} s`
     : `${String(Math.floor(seconds / 60))} min ${String(seconds % 60)} s`;
 }
+
+/** What a run is doing (Phase 2.6), derived by describeRunActivity; always written out. */
+export const RUN_PHASE: Record<RunPhase, { label: string; tone: Tone }> = {
+  starting: { label: 'Starting', tone: 'info' },
+  planning: { label: 'Reading and planning', tone: 'accent' },
+  executing: { label: 'Executing its plan', tone: 'accent' },
+  working: { label: 'Working on your message', tone: 'accent' },
+  waiting_for_approval: { label: 'Waiting for your approval', tone: 'warning' },
+  waiting_for_provider: { label: 'Waiting for the provider', tone: 'warning' },
+  recovering: { label: 'Recovering from an empty reply', tone: 'warning' },
+  completed: { label: 'Completed', tone: 'success' },
+  partially_completed: { label: 'Partially completed', tone: 'warning' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  timed_out: { label: 'Timed out', tone: 'warning' },
+};

@@ -3,7 +3,34 @@ import { err, ok } from '../result';
 import { AGENT_CONFIG_LIMITS, AGENT_CONFIG_VERSION, type AgentConfig } from '../types/agentConfig';
 import type { Employee } from '../types/employee';
 
-/** Not configured: no provider, sensible limits. Nothing can run until a provider is set. */
+/**
+ * Recommended per-run limits (Phase 2.6), from the Phase 2.5 evidence: the
+ * successful Gemini controlled-task-creation run (docs/evaluation/phase-2.5/
+ * gemini-3.5-flash-lite-s2) used 19 model turns, 94,242 tokens and 110 s,
+ * including three provider retries. The old defaults (8 turns, 50,000 tokens,
+ * 2 min) would each have stopped that run before it finished.
+ *  - turns 24: the 19 observed plus ~25% headroom (a re-ask after an empty reply
+ *    is a turn). The 40-tool-call policy stays the hard cap on actions.
+ *  - tokens 200,000: every turn resends the conversation, so tokens grow faster
+ *    than turns; at 24 turns the same run projects to ~150,000.
+ *  - time 5 min: 110 s observed; one provider's full retry ladder adds ~70 s.
+ * Unlimited is never a default; the founder can lower or raise each, within
+ * AGENT_CONFIG_LIMITS.
+ */
+export const RECOMMENDED_LIMITS = {
+  maxIterations: 24,
+  maxTokens: 200_000,
+  timeoutMs: 5 * 60_000,
+} as const;
+
+/**
+ * Phase 2.7: open assignments before the founder is warned. The runtime runs one
+ * assignment at a time per employee, so a third open assignment already waits
+ * behind two others; beyond that, work sits rather than progresses.
+ */
+export const DEFAULT_MAX_OPEN_ASSIGNMENTS = 3;
+
+/** Not configured: no provider, recommended limits. Nothing can run until a provider is set. */
 export function defaultAgentConfig(employee: Pick<Employee, 'id'>, now: string): AgentConfig {
   return {
     employeeId: employee.id,
@@ -11,12 +38,29 @@ export function defaultAgentConfig(employee: Pick<Employee, 'id'>, now: string):
     provider: null,
     model: '',
     systemInstructions: '',
-    timeoutMs: 2 * 60_000,
-    maxIterations: 8,
-    maxTokens: 50_000,
+    objective: '',
+    responsibilities: [],
+    workingStyle: '',
+    maxOpenAssignments: DEFAULT_MAX_OPEN_ASSIGNMENTS,
+    timeoutMs: RECOMMENDED_LIMITS.timeoutMs,
+    maxIterations: RECOMMENDED_LIMITS.maxIterations,
+    maxTokens: RECOMMENDED_LIMITS.maxTokens,
     maxCostUsd: null,
     updatedAt: now,
   };
+}
+
+/**
+ * Limits below the recommended values (Phase 2.6). Existing configurations are
+ * never raised silently: the founder sees which limit may cut work short and
+ * chooses.
+ */
+export function limitsBelowRecommended(
+  config: Pick<AgentConfig, 'maxIterations' | 'maxTokens' | 'timeoutMs'>,
+): ('maxIterations' | 'maxTokens' | 'timeoutMs')[] {
+  return (['maxIterations', 'maxTokens', 'timeoutMs'] as const).filter(
+    (field) => config[field] < RECOMMENDED_LIMITS[field],
+  );
 }
 
 /** The editable part of a configuration. Anything else (e.g. a key) is refused. */
@@ -26,6 +70,10 @@ export type AgentConfigPatch = Partial<
     | 'provider'
     | 'model'
     | 'systemInstructions'
+    | 'objective'
+    | 'responsibilities'
+    | 'workingStyle'
+    | 'maxOpenAssignments'
     | 'timeoutMs'
     | 'maxIterations'
     | 'maxTokens'
@@ -37,6 +85,10 @@ const EDITABLE = new Set<string>([
   'provider',
   'model',
   'systemInstructions',
+  'objective',
+  'responsibilities',
+  'workingStyle',
+  'maxOpenAssignments',
   'timeoutMs',
   'maxIterations',
   'maxTokens',
@@ -131,7 +183,39 @@ export function applyAgentConfigPatch(
     }
     next.systemInstructions = input.systemInstructions.trim();
   }
-  for (const field of ['timeoutMs', 'maxIterations', 'maxTokens'] as const) {
+  for (const field of ['objective', 'workingStyle'] as const) {
+    if (field in input) {
+      const value = input[field];
+      if (typeof value !== 'string' || value.trim().length > L[field]) {
+        return err(
+          validationError(
+            field,
+            `${field === 'objective' ? 'The objective' : 'Working style'} must be at most ${String(L[field])} characters.`,
+          ),
+        );
+      }
+      next[field] = value.trim();
+    }
+  }
+  if ('responsibilities' in input) {
+    const items = input.responsibilities;
+    if (
+      !Array.isArray(items) ||
+      items.length > L.responsibilities.items ||
+      !items.every(
+        (item) => typeof item === 'string' && item.trim().length <= L.responsibilities.item,
+      )
+    ) {
+      return err(
+        validationError(
+          'responsibilities',
+          `At most ${String(L.responsibilities.items)} responsibilities of up to ${String(L.responsibilities.item)} characters each.`,
+        ),
+      );
+    }
+    next.responsibilities = (items as string[]).map((item) => item.trim()).filter(Boolean);
+  }
+  for (const field of ['timeoutMs', 'maxIterations', 'maxTokens', 'maxOpenAssignments'] as const) {
     if (field in input) {
       const value = whole(field, input[field], L[field]);
       if (!value.ok) return value;
@@ -176,6 +260,10 @@ export function validateAgentConfig(config: AgentConfig): DomainResult<AgentConf
     provider: config.provider,
     model: config.model,
     systemInstructions: config.systemInstructions,
+    objective: config.objective,
+    responsibilities: config.responsibilities,
+    workingStyle: config.workingStyle,
+    maxOpenAssignments: config.maxOpenAssignments,
     timeoutMs: config.timeoutMs,
     maxIterations: config.maxIterations,
     maxTokens: config.maxTokens,

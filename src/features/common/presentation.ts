@@ -1,3 +1,4 @@
+import type { AgentPresence } from '@/domain/rules/runInsight';
 import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
 import type { Tone } from '@/components/Badge';
 import {
@@ -150,4 +151,24 @@ export function localNow(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/**
+ * Phase 2.6: an employee's status as shown everywhere a roster appears — AI work
+ * from the run store (running, waiting for the founder) and access (suspended)
+ * take precedence over the task-derived status, because they are what the
+ * employee is actually doing now.
+ */
+export function displayStatus(
+  work: EmployeeWorkStatus,
+  agent: AgentPresence,
+): { label: string; tone: Tone; working: boolean } {
+  if (agent === 'running')
+    return { label: 'Working on an assignment', tone: 'accent', working: true };
+  if (agent === 'waiting_for_approval') {
+    return { label: 'Waiting for your approval', tone: 'warning', working: false };
+  }
+  if (agent === 'unavailable')
+    return { label: 'Unavailable (suspended)', tone: 'neutral', working: false };
+  return { ...WORK_STATUS[work], working: work === 'working' };
 }

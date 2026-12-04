@@ -3,6 +3,7 @@ import { workspaceLifecycle } from '@/commands';
 import { useAppStatus } from '@/stores/appStatus';
 import { startAgentServices } from './agentRuntime';
 import { BootGate } from './BootGate';
+import { startWorkforceServices } from './workforce';
 
 /** Starts hydration once and gates the application on the result. */
 export function AppBoot({ children }: { children: ReactNode }) {
@@ -15,6 +16,8 @@ export function AppBoot({ children }: { children: ReactNode }) {
 
   const ready = phase.status === 'ready';
   useEffect(() => (ready ? startAgentServices() : undefined), [ready]);
+  // Phase 2.7: launched plans' assignments and workforce notifications.
+  useEffect(() => (ready ? startWorkforceServices() : undefined), [ready]);
 
   return (
     <BootGate phase={phase} lifecycle={workspaceLifecycle}>

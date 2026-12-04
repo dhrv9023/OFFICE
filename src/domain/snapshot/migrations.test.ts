@@ -10,6 +10,7 @@ import {
   migrateV3ToV4,
   migrateV4ToV5,
   migrateV5ToV6,
+  migrateV8ToV9,
 } from './migrations';
 import { restoreWorkspace } from './restore';
 
@@ -46,8 +47,35 @@ function version1Record() {
 }
 
 describe('schema v1 → v2 (Phase 1.6)', () => {
-  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0), v6 (2.1), v7 (2.3) and v8 (2.4)', () => {
-    expect(SNAPSHOT_SCHEMA_VERSION).toBe(8);
+  it('is followed by v3 (1.7), v4 (1.8), v5 (2.0), v6 (2.1), v7 (2.3), v8 (2.4) and v9 (2.7)', () => {
+    expect(SNAPSHOT_SCHEMA_VERSION).toBe(9);
+  });
+
+  it('v8 → v9 (Phase 2.7) adds coordination with defaults and keeps every existing value', () => {
+    const v8 = {
+      departments: [{ id: 'dept_a', name: 'A' }],
+      meetings: [{ id: 'mtg_1', notes: 'kept' }],
+      notifications: [{ id: 'ntf_1', title: 't' }],
+      agentConfigs: [{ employeeId: 'emp_a', maxIterations: 8 }],
+      other: 'kept',
+    };
+    const v9 = migrateV8ToV9(v8) as Record<string, unknown[]>;
+    expect(v9.departments).toEqual([{ id: 'dept_a', name: 'A', objective: '', leadId: null }]);
+    expect(v9.meetings).toEqual([
+      { id: 'mtg_1', notes: 'kept', objective: '', decisions: [], followUpTaskIds: [] },
+    ]);
+    expect(v9.notifications).toEqual([{ id: 'ntf_1', title: 't', key: null, dismissed: false }]);
+    expect(v9.agentConfigs).toEqual([
+      { employeeId: 'emp_a', maxIterations: 8, maxOpenAssignments: 3 },
+    ]);
+    expect(v9.plans).toEqual([]);
+    expect((v9 as unknown as { other: string }).other).toBe('kept');
+    // Idempotent: values already present win.
+    expect(
+      migrateV8ToV9({ ...v9, departments: [{ id: 'dept_a', objective: 'Grow', leadId: 'emp_a' }] }),
+    ).toMatchObject({
+      departments: [{ objective: 'Grow', leadId: 'emp_a' }],
+    });
   });
 
   it('gives tasks no deadline and the workspace no meetings', () => {

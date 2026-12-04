@@ -1,4 +1,4 @@
-import type { EmployeeId, MeetingId, ProjectId, RoomId } from '../ids';
+import type { EmployeeId, MeetingId, ProjectId, RoomId, TaskId } from '../ids';
 
 /**
  * A meeting is a record the founder keeps: who is invited, when, what it is about
@@ -56,6 +56,21 @@ export interface Meeting {
   readonly status: MeetingStatus;
   /** Outcome written by the founder when the meeting is marked as held. */
   readonly notes: string;
+  /** Phase 2.7: what the meeting should achieve. */
+  readonly objective: string;
+  /** Phase 2.7: decisions the founder recorded. Only the founder records decisions. */
+  readonly decisions: readonly MeetingDecision[];
+  /** Phase 2.7: follow-up tasks created from the meeting (by the founder). */
+  readonly followUpTaskIds: readonly TaskId[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+
+/** A decision the founder recorded in a meeting (Phase 2.7). Never generated. */
+export interface MeetingDecision {
+  readonly id: string;
+  readonly text: string;
+  readonly recordedAt: string;
+}
+
+export const MEETING_LIMITS = { decisions: 30, decision: 600, objective: 600 } as const;

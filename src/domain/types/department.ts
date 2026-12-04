@@ -1,4 +1,4 @@
-import type { DepartmentId, RoomId } from '../ids';
+import type { DepartmentId, EmployeeId, RoomId } from '../ids';
 
 export interface Department {
   readonly id: DepartmentId;
@@ -8,4 +8,8 @@ export interface Department {
   readonly color: string;
   /** The department's room in the office layout. */
   readonly roomId: RoomId;
+  /** Phase 2.7: what the department is working towards (founder-set; may be empty). */
+  readonly objective: string;
+  /** Phase 2.7: the employee who leads it (a member), or null. */
+  readonly leadId: EmployeeId | null;
 }

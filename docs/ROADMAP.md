@@ -156,10 +156,31 @@ See [PHASE_2_4_REPORT.md](PHASE_2_4_REPORT.md).
 - **Deliverables:** written from execution evidence; the employee's words labelled as such.
 - **Evaluation:** eight scripted scenarios with measured outcomes; a real-Chrome run of the milestone.
 
-### 2.5 Next (recommended)
+### 2.5 Real-model intelligence, reliability and agent evaluation — ✅ implemented (pending founder review)
 
-- Tune prompts on real transcripts across more models (the live test passes on `gemini-3.5-flash-lite`).
-- Streaming, more proposal tools (meetings, projects), per-model price tables, run-finished notifications.
+See [PHASE_2_5_REPORT.md](PHASE_2_5_REPORT.md).
+
+- **Benchmark:** ten standard scenarios through the real gateway, transparent weighted scoring, critical failures separate, repeated trials with minimum and spread, raw exchanges recorded (TD-101, TD-102).
+- **Diagnosis:** the Qwen 2.5 3B failures separated into provider-format, prompt-design and model-reasoning causes; Ollama silently drops calls to nonexistent tools.
+- **Fixes:** bounded re-ask on empty replies (TD-103), transcript-driven prompt and tool-description changes (TD-104).
+- **Finish line reached:** `gemini-3.5-flash-lite` passed s1–s3 (100 / 98 / 96.7). It read the workspace, planned, requested approval, executed each approved task exactly once, and reported from evidence.
+
+### 2.6 Operational reliability and workforce management — ✅ implemented (pending founder review)
+
+See [PHASE_2_6_REPORT.md](PHASE_2_6_REPORT.md).
+
+- **Budgets:** evidence-based recommended limits for new employees; existing limits shown against the recommendation, changed only by the founder; turns, tool calls, tokens and time shown live.
+- **Observability:** a Runs page (active now plus filterable history) and a run detail page. Phases come from the record; what the employee said is kept apart from what the system executed.
+- **Failures and retry:** provider failures recorded by kind, classified with advice, and continued as a linked run that cannot repeat confirmed actions.
+- **Employees:** objective, responsibilities and working style sent with every run; none of it grants anything.
+- **Approvals:** a read-only preview of whether approving would apply, the target as it is now, and the evidence gathered.
+- **Office:** sprites and rosters show running and waiting AI work and suspended access, derived from runs.
+
+### 2.7 Next (recommended)
+
+- Evaluate one more local model that fits 4 GB VRAM (needs the founder's go-ahead to download), and run Gemini on scenarios s4–s10 on a fresh quota day.
+- Notify the founder when a run needs a decision or stops, even while the tab is in the background.
+- Streaming, more proposal tools (meetings, projects), per-model price tables.
 - A backend design spike: authentication, a secret manager, per-user authorization.
 
 ### Later in Phase 2

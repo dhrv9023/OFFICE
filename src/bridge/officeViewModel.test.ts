@@ -170,3 +170,30 @@ describe('game event contract', () => {
     ]);
   });
 });
+
+describe('AI work reaches the office (Phase 2.6)', () => {
+  it('shows a running or waiting run, and suspended access, from application state only', () => {
+    const h = createHarness();
+    unwrap(
+      h.commands.updateAccessProfile(USER_ACTOR, { employeeId: EMP.daniel, status: 'suspended' }),
+    );
+    const runs = [
+      { employeeId: EMP.alex, status: 'running' as const },
+      { employeeId: EMP.sarah, status: 'waiting_for_approval' as const },
+      { employeeId: EMP.ryan, status: 'completed' as const },
+    ];
+    const view = buildOfficeViewModel(h.state(), OFFICE_LAYOUT, null, runs);
+    const agent = (id: string) => view.employees.find((item) => item.id === id)?.agent;
+    expect(agent(EMP.alex)).toBe('running');
+    expect(agent(EMP.sarah)).toBe('waiting_for_approval');
+    // A finished run is not shown as busy.
+    expect(agent(EMP.ryan)).toBeNull();
+    expect(agent(EMP.daniel)).toBe('unavailable');
+    // A change of agent state is a change the scene must receive.
+    const idle = buildOfficeViewModel(h.state(), OFFICE_LAYOUT, null, []);
+    expect(sameOfficeViewModel(idle, view)).toBe(false);
+    expect(
+      sameOfficeViewModel(view, buildOfficeViewModel(h.state(), OFFICE_LAYOUT, null, runs)),
+    ).toBe(true);
+  });
+});

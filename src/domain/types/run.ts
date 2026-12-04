@@ -1,4 +1,4 @@
-import type { EmployeeId, ExecutionId, MessageId, RunId } from '../ids';
+import type { EmployeeId, ExecutionId, MeetingId, MessageId, PlanId, RunId } from '../ids';
 import type { ExecutionStatus } from './access';
 
 /*
@@ -290,6 +290,10 @@ export const EXECUTION_POLICY = {
   reportItem: 600,
 } as const;
 
+export type RunLink =
+  | { readonly kind: 'assignment'; readonly planId: PlanId; readonly assignmentId: string }
+  | { readonly kind: 'meeting_preparation'; readonly meetingId: MeetingId };
+
 export interface Run {
   readonly id: RunId;
   readonly employeeId: EmployeeId;
@@ -300,6 +304,18 @@ export interface Run {
   readonly messageId: MessageId | null;
   /** The failed execution this run retries (origin `retry`). */
   readonly retryOf: ExecutionId | null;
+  /**
+   * Phase 2.6: the earlier run of the same assignment this run continues, after
+   * it failed or stopped part-way (null: a new assignment). Actions that run
+   * already completed are never repeated by this one.
+   */
+  readonly continuesRunId: RunId | null;
+  /**
+   * Phase 2.7: what the run was started for, when not a free instruction: an
+   * assignment of a coordination plan, or preparation for a meeting. One run
+   * per link is started; a continuation keeps its predecessor's link.
+   */
+  readonly link: RunLink | null;
   readonly status: RunStatus;
   readonly providerId: string | null;
   readonly model: string;

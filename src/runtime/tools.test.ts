@@ -46,7 +46,7 @@ describe('tool registry', () => {
       'read_task_dependencies',
       'propose_change_task_status',
     ]);
-    expect(names(true)).toEqual([...names(false), ...PLAN_TOOL_NAMES]);
+    expect(names(true)).toEqual([...PLAN_TOOL_NAMES, ...names(false)]);
   });
 
   it('matches the approval floor: every "always" tool really waits for the founder', () => {

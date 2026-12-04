@@ -38,6 +38,18 @@ export const ACTION_TYPES = [
   // Phase 2.1
   'updateWorkspaceSettings',
   'expireApprovals',
+  // Phase 2.7: coordinated work (founder only)
+  'createPlan',
+  'updatePlan',
+  'launchPlan',
+  'cancelPlan',
+  'closePlan',
+  'updateDepartment',
+  'recordMeetingDecision',
+  'setMeetingObjective',
+  'addMeetingFollowUp',
+  'notify',
+  'dismissNotification',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -113,6 +125,11 @@ export const PERMISSIONS = {
   'approval.decide': { label: 'Approve or reject requests', founderOnly: true, scopes: ['any'] },
   'agent.configure': { label: 'Configure AI employees', founderOnly: true, scopes: ['any'] },
   'settings.manage': { label: 'Change workspace policy', founderOnly: true, scopes: ['any'] },
+  'workforce.coordinate': {
+    label: 'Plan and launch coordinated work, run departments and record meeting decisions',
+    founderOnly: true,
+    scopes: ['any'],
+  },
 } as const satisfies Record<
   string,
   { label: string; founderOnly: boolean; scopes: readonly ('own' | 'department' | 'any')[] }

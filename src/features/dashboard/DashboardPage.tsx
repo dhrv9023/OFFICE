@@ -1,3 +1,4 @@
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { ArrowRight, BellOff, Building2, FolderOpen, History } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -21,7 +22,6 @@ import {
   PRIORITY,
   PROJECT_STATUS,
   todayIso,
-  WORK_STATUS,
 } from '@/features/common/presentation';
 import {
   selectCurrentProjects,
@@ -342,11 +342,7 @@ function TeamOverview({ view }: { view: DashboardView }) {
                   {currentTask ? currentTask.title : employee.role}
                 </p>
               </div>
-              <StatusIndicator
-                tone={WORK_STATUS[status].tone}
-                label={WORK_STATUS[status].label}
-                pulse={status === 'working'}
-              />
+              <EmployeeStatus employeeId={employee.id} status={status} />
             </li>
           ))}
         </ul>

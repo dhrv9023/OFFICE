@@ -28,6 +28,10 @@ export const ACTIVITY_EVENT_TYPES = [
   'approval.stale',
   'approval.expired',
   'settings.changed',
+  // Phase 2.7
+  'plan.launched',
+  'plan.cancelled',
+  'plan.closed',
 ] as const;
 export type ActivityEventType = (typeof ACTIVITY_EVENT_TYPES)[number];
 

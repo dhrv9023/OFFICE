@@ -4,6 +4,8 @@ import { err, ok, type Result } from '../result';
 import type { AccessProfile, ApprovalRequest, Execution } from '../types/access';
 import type { ActivityEvent } from '../types/activity';
 import type { AgentConfig } from '../types/agentConfig';
+import { PLAN_STATUSES, type CoordinationPlan } from '../types/coordination';
+import { validatePlan } from './coordination';
 import type { Message } from '../types/message';
 import type { Department } from '../types/department';
 import type { Employee } from '../types/employee';
@@ -59,6 +61,7 @@ export interface WorkspaceRecords {
   readonly executions: readonly Execution[];
   readonly agentConfigs: readonly AgentConfig[];
   readonly messages: readonly Message[];
+  readonly plans: readonly CoordinationPlan[];
   readonly settings: WorkspaceSettings;
 }
 
@@ -91,6 +94,7 @@ export function buildWorkspace(
   collect('approval', records.approvals);
   collect('execution', records.executions);
   collect('message', records.messages);
+  collect('plan', records.plans);
   for (const id of findDuplicateIds(
     records.agentConfigs.map((config) => ({ id: config.employeeId })),
   )) {
@@ -120,6 +124,7 @@ export function buildWorkspace(
       records.agentConfigs.map((config) => [config.employeeId, config]),
     ),
     messages: records.messages,
+    plans: records.plans,
     settings: records.settings,
   };
 
@@ -361,6 +366,37 @@ export function validateWorkspace(state: WorkspaceState, layout: OfficeLayout): 
     if (!body.ok) errors.push(body.error);
     if (message.from === message.to || (message.from !== 'user' && message.to !== 'user')) {
       errors.push(validationError('message', 'Messages go between the founder and one employee.'));
+    }
+  }
+
+  // Coordinated work (Phase 2.7): bounded, acyclic plans owned by real employees;
+  // department leads are members. A launched plan's task or project may since have
+  // been deleted by the founder: that is history, not corruption.
+  for (const department of Object.values(state.departments)) {
+    if (
+      department.leadId !== null &&
+      state.employees[department.leadId]?.departmentId !== department.id
+    ) {
+      errors.push(
+        validationError('leadId', `The lead of ${department.name} is not one of its members.`),
+      );
+    }
+  }
+  for (const plan of state.plans) {
+    if (!PLAN_STATUSES.includes(plan.status)) {
+      errors.push(validationError('plans', `Plan ${plan.id} has an unknown status.`));
+    }
+    const problems = validatePlan(
+      { ...plan, projectId: plan.status === 'draft' ? plan.projectId : null },
+      state,
+    ).filter((problem) => problem.field !== 'projectId');
+    for (const problem of problems) {
+      errors.push(validationError('plans', `Plan ${plan.id}: ${problem.message}`));
+    }
+    if (plan.status !== 'draft' && plan.launchedAt === null && plan.status !== 'cancelled') {
+      errors.push(
+        validationError('plans', `Plan ${plan.id} is ${plan.status} but was never launched.`),
+      );
     }
   }
 

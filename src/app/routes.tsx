@@ -7,6 +7,8 @@ import { EmployeesPage } from '@/features/employees/EmployeesPage';
 import { OfficePage } from '@/features/office/OfficePage';
 import { ProjectDetailsPage } from '@/features/projects/ProjectDetailsPage';
 import { ProjectsPage } from '@/features/projects/ProjectsPage';
+import { RunDetailPage } from '@/features/runs/RunDetailPage';
+import { RunsPage } from '@/features/runs/RunsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { AppShell } from './AppShell';
@@ -28,6 +30,8 @@ export const appRoutes: RouteObject[] = [
       { path: ROUTES.tasks, element: <TasksPage /> },
       { path: ROUTES.meetings, element: <MeetingsPage /> },
       { path: ROUTES.approvals, element: <ApprovalsPage /> },
+      { path: ROUTES.runs, element: <RunsPage /> },
+      { path: `${ROUTES.runs}/:runId`, element: <RunDetailPage /> },
       { path: ROUTES.activity, element: <ActivityPage /> },
       { path: ROUTES.settings, element: <SettingsPage /> },
       { path: '*', element: <NotFoundPage /> },
