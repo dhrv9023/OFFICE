@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedWorkspace, OFFICE_LAYOUT } from '@/domain/seed';
-import { USER_ACTOR } from '@/domain/types';
+import { USER_ACTOR, type Run } from '@/domain/types';
 import { DEPT, EMP } from '@/test/factories';
 import { createHarness, unwrap } from '@/test/harness';
 import { buildInteractables } from '@/game/world/interaction';
@@ -181,7 +181,7 @@ describe('AI work reaches the office (Phase 2.6)', () => {
       { employeeId: EMP.alex, status: 'running' as const },
       { employeeId: EMP.sarah, status: 'waiting_for_approval' as const },
       { employeeId: EMP.ryan, status: 'completed' as const },
-    ];
+    ] as unknown as Run[];
     const view = buildOfficeViewModel(h.state(), OFFICE_LAYOUT, null, runs);
     const agent = (id: string) => view.employees.find((item) => item.id === id)?.agent;
     expect(agent(EMP.alex)).toBe('running');

@@ -292,7 +292,12 @@ export const EXECUTION_POLICY = {
 
 export type RunLink =
   | { readonly kind: 'assignment'; readonly planId: PlanId; readonly assignmentId: string }
-  | { readonly kind: 'meeting_preparation'; readonly meetingId: MeetingId };
+  | {
+      readonly kind: 'meeting_preparation';
+      readonly meetingId: MeetingId;
+      /** One preparation per participant. */
+      readonly employeeId: EmployeeId;
+    };
 
 export interface Run {
   readonly id: RunId;

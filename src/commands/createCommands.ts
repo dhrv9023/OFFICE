@@ -193,6 +193,7 @@ export function createCommands({
     launchPlan: bind('launchPlan', coordination.launchPlan),
     cancelPlan: bind('cancelPlan', coordination.cancelPlan),
     closePlan: bind('closePlan', coordination.closePlan),
+    reassignAssignment: bind('reassignAssignment', coordination.reassignAssignment),
     updateDepartment: bind('updateDepartment', coordination.updateDepartment),
     recordMeetingDecision: bind('recordMeetingDecision', coordination.recordMeetingDecision),
     setMeetingObjective: bind('setMeetingObjective', coordination.setMeetingObjective),

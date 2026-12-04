@@ -24,11 +24,14 @@ export function TopBar({ onOpenNavigation }: TopBarProps) {
   );
   // Detail pages sit under their section (Phase 2.6: a run under Runs).
   const runMatch = matchPath(`${ROUTES.runs}/:runId`, pathname);
+  const workforceMatch = pathname.startsWith(`${ROUTES.workforce}/`);
   const page = projectMatch
     ? findNavItem(ROUTES.projects)
     : runMatch
       ? findNavItem(ROUTES.runs)
-      : findNavItem(pathname);
+      : workforceMatch
+        ? findNavItem(ROUTES.workforce)
+        : findNavItem(pathname);
   const Icon = page?.icon;
 
   return (

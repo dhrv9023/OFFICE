@@ -22,6 +22,7 @@ import {
   readMeetingFilters,
   type MeetingTab,
 } from './meetingFilters';
+import { MeetingCoordination } from './MeetingCoordination';
 import { MeetingSummary } from './MeetingSummary';
 import { ScheduleMeetingDialog } from './ScheduleMeetingDialog';
 
@@ -323,6 +324,7 @@ function MeetingDetailsDialog({
         {!meeting.notes && meeting.status === 'completed' ? (
           <p className="text-sm text-muted">No notes were recorded.</p>
         ) : null}
+        <MeetingCoordination meetingId={meeting.id} />
         <section>
           <h3 className="mb-2 text-sm font-medium">History</h3>
           {history.length === 0 ? (

@@ -136,9 +136,11 @@ export class EmployeeSprite {
         ? meetingBubbleTexture(this.scene)
         : employee.agent === 'running'
           ? statusBubbleTexture(this.scene, 'working')
-          : employee.agent === 'waiting_for_approval' || employee.agent === 'unavailable'
-            ? agentBubbleTexture(this.scene, employee.agent)
-            : statusBubbleTexture(this.scene, employee.status);
+          : employee.agent === 'blocked'
+            ? statusBubbleTexture(this.scene, 'blocked')
+            : employee.agent === 'waiting_for_approval' || employee.agent === 'unavailable'
+              ? agentBubbleTexture(this.scene, employee.agent)
+              : statusBubbleTexture(this.scene, employee.status);
     this.bubble.setVisible(bubble !== null);
     if (bubble) this.bubble.setTexture(bubble);
   }

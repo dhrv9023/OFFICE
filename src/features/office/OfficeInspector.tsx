@@ -369,6 +369,15 @@ function RoomDetails({
             >
               Open the task board
             </Button>
+            <Button
+              icon={Users}
+              className="mt-2 w-full justify-start"
+              onClick={() => {
+                void navigate(`${ROUTES.workforce}/departments/${department.id}`);
+              }}
+            >
+              Open the department workspace
+            </Button>
           </Section>
         </>
       ) : null}

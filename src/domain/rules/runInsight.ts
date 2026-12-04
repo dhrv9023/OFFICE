@@ -514,7 +514,7 @@ export function classifyRunFailure(
 /* ───────────────────────── The office ───────────────────────── */
 
 /** What an AI employee is doing right now, for the office and roster (Phase 2.6). */
-export type AgentPresence = 'running' | 'waiting_for_approval' | 'unavailable' | null;
+export type AgentPresence = 'running' | 'waiting_for_approval' | 'blocked' | 'unavailable' | null;
 
 /**
  * From the run store and the access profile only: a run in progress → running;
@@ -525,12 +525,15 @@ export function deriveAgentPresence(
   employeeId: string,
   runs: readonly Pick<Run, 'employeeId' | 'status'>[],
   access: Pick<AccessProfile, 'status'> | undefined,
+  /** Phase 2.7: an open coordinated assignment of theirs is blocked or needs the founder. */
+  blockedAssignment = false,
 ): AgentPresence {
   const active = runs.find(
     (run) => run.employeeId === employeeId && !isTerminalRunStatus(run.status),
   );
   if (active) return active.status === 'waiting_for_approval' ? 'waiting_for_approval' : 'running';
   if (access?.status === 'suspended') return 'unavailable';
+  if (blockedAssignment) return 'blocked';
   return null;
 }
 

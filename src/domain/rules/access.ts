@@ -317,6 +317,7 @@ export function requirementsOf(
     case 'launchPlan':
     case 'cancelPlan':
     case 'closePlan':
+    case 'reassignAssignment':
     case 'updateDepartment':
     case 'recordMeetingDecision':
     case 'setMeetingObjective':

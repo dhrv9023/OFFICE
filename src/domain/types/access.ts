@@ -44,6 +44,7 @@ export const ACTION_TYPES = [
   'launchPlan',
   'cancelPlan',
   'closePlan',
+  'reassignAssignment',
   'updateDepartment',
   'recordMeetingDecision',
   'setMeetingObjective',

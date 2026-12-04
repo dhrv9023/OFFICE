@@ -156,7 +156,8 @@ export function sameLink(a: RunLink | null, b: RunLink | null): boolean {
     ? a.planId === b.planId && a.assignmentId === b.assignmentId
     : a.kind === 'meeting_preparation' &&
         b.kind === 'meeting_preparation' &&
-        a.meetingId === b.meetingId;
+        a.meetingId === b.meetingId &&
+        a.employeeId === b.employeeId;
 }
 
 interface Live {
@@ -1833,6 +1834,13 @@ export function createAgentRuntime(deps: RuntimeDependencies) {
           },
         });
       }
+      // Phase 2.7: the run for this assignment or preparation already exists: return it,
+      // even while the employee is busy with it (the in-lock check covers races).
+      const alreadyLinked =
+        options.link && !options.continuesRunId
+          ? deps.runs.list().find((run) => sameLink(run.link, options.link ?? null))
+          : undefined;
+      if (alreadyLinked) return Promise.resolve({ ok: true, run: alreadyLinked, repeated: true });
       const busyNow = busy(employeeId);
       if (busyNow) {
         return Promise.resolve({

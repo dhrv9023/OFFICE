@@ -1,0 +1,30 @@
+PASS  the Workforce page shows real counts and every employee with a derived state and reasons
+PASS  the coordinator is one bounded call with a single drafting tool and no workspace tools
+PASS  the draft is saved as a draft: no tasks, no runs, until the founder launches
+PASS  a "plan ready for review" notification is raised once, seen in both tabs
+PASS  launching creates one task per assignment, owned, with task dependencies mirroring the plan
+PASS  a1 then a2 completed in order, a3 started after them and waits for the founder
+PASS  the dependent assignment received the earlier report, labelled as not verified
+PASS  the office scene: Ryan waits for approval (hourglass); Alex and Sarah, done, are not busy
+PASS  clicking an employee shows workload, department, current assignment and the waiting proposal
+PASS  the approval request is notified exactly once (keyed), across both tabs
+PASS  approved in tab B, the task is created exactly once; all three assignments completed
+PASS  the report: verified facts with the created task ID, employee findings, AI recommendations apart
+PASS  a "consolidated report ready" notification was raised once
+PASS  one assignment fails, its dependent is blocked, nothing is retried by itself
+PASS  the office shows Sarah blocked by the failed prerequisite
+PASS  continuing completes it; the dependent then runs once; no assignment ran twice by itself
+PASS  cancelling stops the running assignment (in the other tab) and cancels the unstarted task
+PASS  preparation is written updates (no simulated conversation); decisions are founder-recorded, suggestions apart
+PASS  a suggested follow-up becomes a task only when the founder creates it, linked to the meeting and project
+PASS  a "meeting summary ready" notification is raised once
+PASS  the department workspace shows its people, assignments by state and activity
+PASS  the department objective is saved through the command and reaches the other tab
+PASS  a dismissal reaches the other tab, is never re-raised, and no key appears twice
+PASS  no assignment ever had two runs started by the driver (only founder continuations)
+PASS  after a reload the objectives, assignments and report are unchanged (IndexedDB)
+PASS  no failed save in tab A
+PASS  no failed save in tab B
+PASS  no credential-like text in the page or browser storage
+PASS  no console errors in any tab
+PASS  no horizontal overflow

@@ -1,5 +1,6 @@
 import type { DepartmentId, EmployeeId } from '@/domain/ids';
 import { deriveEmployeeStatus } from '@/domain/rules/employeeStatus';
+import { hasBlockedAssignment } from '@/domain/rules/coordination';
 import { deriveAgentPresence, type AgentPresence } from '@/domain/rules/runInsight';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
 import type {
@@ -78,7 +79,7 @@ export function buildOfficeViewModel(
   state: WorkspaceState,
   layout: OfficeLayout,
   selectedEmployeeId: EmployeeId | null,
-  runs: readonly Pick<Run, 'employeeId' | 'status'>[] = [],
+  runs: readonly Run[] = [],
 ): OfficeViewModel {
   const tasks = Object.values(state.tasks);
   const meetings = Object.values(state.meetings);
@@ -97,7 +98,12 @@ export function buildOfficeViewModel(
       departmentId: employee.departmentId,
       color: state.departments[employee.departmentId]?.color ?? '#9ca5b8',
       status: deriveEmployeeStatus(employee.id, tasks),
-      agent: deriveAgentPresence(employee.id, runs, state.accessProfiles[employee.id]),
+      agent: deriveAgentPresence(
+        employee.id,
+        runs,
+        state.accessProfiles[employee.id],
+        hasBlockedAssignment(employee.id, state, runs),
+      ),
       presence: presence.kind,
       seat: chair?.seat ?? desk.seat,
       facing: chair?.facing ?? desk.facing,

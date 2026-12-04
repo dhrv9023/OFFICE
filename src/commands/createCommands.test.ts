@@ -211,6 +211,12 @@ describe('actors', () => {
       commands.launchPlan(ghost, { planId: 'cpl_0001' }),
       commands.cancelPlan(ghost, { planId: 'cpl_0001' }),
       commands.closePlan(ghost, { planId: 'cpl_0001' }),
+      commands.reassignAssignment(ghost, {
+        planId: 'cpl_0001',
+        assignmentId: 'a1',
+        employeeId: EMP.sarah,
+        notStarted: true,
+      }),
       commands.updateDepartment(ghost, { departmentId: DEPT.design, patch: { objective: 'X' } }),
       commands.recordMeetingDecision(ghost, { meetingId: 'mtg_0001', text: 'X' }),
       commands.setMeetingObjective(ghost, { meetingId: 'mtg_0001', objective: 'X' }),

@@ -438,7 +438,12 @@ export function validateWorkspace(state: WorkspaceState, layout: OfficeLayout): 
       id in state.tasks ||
       id in state.employees ||
       id in state.departments ||
-      state.approvals.some((approval) => approval.id === id);
+      state.approvals.some((approval) => approval.id === id) ||
+      // Phase 2.7: objectives and meetings are checked; runs live in their own store
+      // (whose history may be trimmed), so a run reference is accepted as history.
+      id in state.meetings ||
+      state.plans.some((plan) => plan.id === id) ||
+      id.startsWith('run_');
     if (!exists) {
       errors.push(
         validationError(

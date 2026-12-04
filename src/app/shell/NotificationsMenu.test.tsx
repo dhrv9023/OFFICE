@@ -42,7 +42,11 @@ describe('notifications (Phase 1.7)', () => {
   it('knows where each kind of entity lives', () => {
     expect(targetOf('prj_1')).toMatchObject({ path: '/projects/prj_1' });
     expect(targetOf('task_1')).toMatchObject({ taskId: 'task_1' });
-    expect(targetOf('dept_design')).toMatchObject({ path: '/employees#dept_design' });
+    // Phase 2.7: departments have their own workspace; objectives, runs and meetings link too.
+    expect(targetOf('dept_design')).toMatchObject({ path: '/workforce/departments/dept_design' });
+    expect(targetOf('cpl_1')).toMatchObject({ path: '/workforce/plans/cpl_1' });
+    expect(targetOf('run_1')).toMatchObject({ path: '/runs/run_1' });
+    expect(targetOf('mtg_1')).toMatchObject({ path: '/meetings' });
     expect(targetOf(null)).toBeNull();
   });
 });

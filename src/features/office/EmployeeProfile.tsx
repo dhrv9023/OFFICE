@@ -22,11 +22,13 @@ import { RelativeTime } from '@/components/time';
 import { OFFICE_LAYOUT } from '@/domain/seed';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
 import { isOpenMeeting, isTerminalStatus, type Task, type WorkspaceState } from '@/domain/types';
-import { formatDeadline, TASK_STATUS } from '@/features/common/presentation';
+import { formatDeadline, TASK_STATUS, todayIso } from '@/features/common/presentation';
 import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { AgentConfigDialog } from '@/features/agents/AgentConfigDialog';
 import { AgentRunPanel } from '@/features/agents/AgentRunPanel';
 import { RUN_PHASE } from '@/features/agents/runPresentation';
+import { assignmentStatus, deriveWorkload, openAssignmentsOf } from '@/domain/rules/coordination';
+import { ASSIGNMENT_STATUS, WORKLOAD } from '@/features/workforce/presentation';
 import type { EmployeeId } from '@/domain/ids';
 import { useWorkspace } from '@/stores/workspace';
 import { TalkPanel } from '@/features/agents/TalkPanel';
@@ -488,8 +490,53 @@ function WorkforcePanel({ employeeId }: { employeeId: EmployeeId }) {
   const live = own.find((run) => describeRunActivity(run).live);
   const activity = live ? describeRunActivity(live) : null;
   const recent = own.filter((run) => run !== live).slice(0, 3);
+  // Phase 2.7: workload (with its reasons) and coordinated assignments.
+  const workspace = useWorkspace((state) => state);
+  const workload = deriveWorkload(employeeId, workspace, runs, todayIso());
+  const assignments = openAssignmentsOf(employeeId, workspace, runs);
+  const department =
+    workspace.departments[workspace.employees[employeeId]?.departmentId ?? ('' as never)];
   return (
     <div className="mt-3 flex flex-col gap-2 text-xs" aria-label="AI work">
+      <div className="flex flex-wrap items-center gap-1.5" aria-label="Workload">
+        <Badge tone={WORKLOAD[workload.state].tone}>{WORKLOAD[workload.state].label}</Badge>
+        <span className="text-muted">
+          {workload.openAssignments} of {workload.capacity} assignments
+          {department ? (
+            <>
+              {' · '}
+              <Link
+                to={`${ROUTES.workforce}/departments/${department.id}`}
+                className="rounded-sm font-medium text-accent-strong hover:underline"
+              >
+                {department.name}
+              </Link>
+            </>
+          ) : null}
+        </span>
+      </div>
+      <p className="text-muted">{workload.reasons.join(' ')}</p>
+      {assignments.length > 0 ? (
+        <ul className="flex flex-col gap-1" aria-label="Assignments">
+          {assignments.map(({ plan, assignment }) => {
+            const status = ASSIGNMENT_STATUS[assignmentStatus(plan, assignment, workspace, runs)];
+            return (
+              <li
+                key={`${plan.id}:${assignment.id}`}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <Badge tone={status.tone}>{status.label}</Badge>
+                <Link
+                  to={`${ROUTES.workforce}/plans/${plan.id}`}
+                  className="min-w-0 truncate rounded-sm font-medium text-accent-strong hover:underline"
+                >
+                  {assignment.title}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       {live && activity ? (
         <div className="rounded-md border border-line px-2.5 py-2">
           <p className="font-medium">

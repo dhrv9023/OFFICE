@@ -24,6 +24,7 @@ const ROUTES = [
   ['meetings', '/meetings'],
   ['approvals', '/approvals'],
   ['runs', '/runs'],
+  ['workforce', '/workforce'],
   ['activity', '/activity'],
   ['settings', '/settings'],
   ['settings-ai', '/settings?tab=ai'],

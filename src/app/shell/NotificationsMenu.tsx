@@ -1,4 +1,5 @@
-import { Bell, BellOff, CheckCheck } from 'lucide-react';
+import { Bell, BellOff, BellRing, CheckCheck, X } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { commands } from '@/commands';
 import { cn } from '@/components/cn';
@@ -13,6 +14,7 @@ import { NOTIFICATION_ICONS } from '@/features/common/presentation';
 import { selectUnreadNotificationCount } from '@/stores/selectors';
 import { useWorkspace } from '@/stores/workspace';
 import { ROUTES } from '../navigation';
+import { desktopAlertsEnabled, disableDesktopAlerts, enableDesktopAlerts } from '../workforce';
 
 const VISIBLE = 8;
 
@@ -20,7 +22,12 @@ const VISIBLE = 8;
 export function NotificationsMenu() {
   const notifications = useWorkspace((state) => state.notifications);
   const unread = useWorkspace(selectUnreadNotificationCount);
-  const recent = notifications.slice(-VISIBLE).reverse();
+  // Phase 2.7: dismissed notifications stay recorded (so they are not raised again) but are hidden.
+  const recent = notifications
+    .filter((item) => !item.dismissed)
+    .slice(-VISIBLE)
+    .reverse();
+  const [desktop, setDesktop] = useState(desktopAlertsEnabled());
 
   const navigate = useNavigate();
   const { open: openTask } = useTaskLink();
@@ -33,6 +40,26 @@ export function NotificationsMenu() {
     if (!target) return;
     if (target.taskId) openTask(target.taskId);
     else void navigate(target.path);
+  };
+
+  const dismiss = (id: Notification['id']) => {
+    const result = commands.dismissNotification(USER_ACTOR, { notificationId: id });
+    if (!result.ok) toast.error('Could not dismiss the notification', result.error.message);
+  };
+  const toggleDesktop = () => {
+    if (desktop) {
+      disableDesktopAlerts();
+      setDesktop(false);
+      return;
+    }
+    void enableDesktopAlerts().then((enabled) => {
+      setDesktop(enabled);
+      if (!enabled)
+        toast.info(
+          'Desktop alerts are off',
+          'The browser did not allow notifications. Everything still appears here.',
+        );
+    });
   };
 
   const markAllRead = () => {
@@ -90,14 +117,14 @@ export function NotificationsMenu() {
                 const { icon: Icon, className } = NOTIFICATION_ICONS[notification.type];
                 const target = targetOf(notification.relatedEntityId);
                 return (
-                  <li key={notification.id}>
+                  <li key={notification.id} className="flex items-start">
                     <button
                       type="button"
                       onClick={() => {
                         open(notification.id, notification.isRead, target);
                         close();
                       }}
-                      className="flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover"
+                      className="flex min-w-0 flex-1 gap-3 py-3 pl-4 text-left transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover"
                     >
                       <Icon
                         className={cn('mt-0.5 size-4 shrink-0', className)}
@@ -126,12 +153,22 @@ export function NotificationsMenu() {
                         </span>
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      aria-label={`Dismiss: ${notification.title}`}
+                      onClick={() => {
+                        dismiss(notification.id);
+                      }}
+                      className="m-2 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-hover hover:text-content"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
                   </li>
                 );
               })}
             </ul>
           )}
-          <div className="border-t border-line px-4 py-2.5">
+          <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5">
             <Link
               to={ROUTES.activity}
               onClick={close}
@@ -139,6 +176,15 @@ export function NotificationsMenu() {
             >
               View all activity
             </Link>
+            <button
+              type="button"
+              onClick={toggleDesktop}
+              aria-pressed={desktop}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface-hover hover:text-content"
+            >
+              <BellRing className="size-3.5" aria-hidden="true" />
+              Desktop alerts: {desktop ? 'on' : 'off'}
+            </button>
           </div>
         </>
       )}

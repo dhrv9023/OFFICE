@@ -575,6 +575,33 @@ A timestamp-based version was tried first. A flaky UI test exposed that two edit
 
 **Decision**: `previewApproval` runs the checks `approveRequest` makes, without committing anything: expiry, the target unchanged (content version), the requester still permitted, and the action itself dry-run on a discarded copy. The dry run uses a throwaway ID generator, so it consumes no real IDs. The founder sees before deciding whether approving would apply or be marked out of date. Approval re-checks everything; the preview is advice and never overrides.
 
+## TD-111: Assignments are tasks; a plan is the only new entity (Phase 2.7)
+
+**Decision**: Coordinated work adds one persistent entity, the `CoordinationPlan`: objective, project, at most 8 assignments, explicit dependencies, status (draft → launched → closed | cancelled). Launching creates one ordinary task per assignment through the existing `createTask` handler, in dependency order and in one state change, with task dependencies mirroring the plan. Owner, department, priority, deadline, blocked state and dependencies all live on the task. Progress (waiting, ready, running, waiting for approval, completed, needs you, blocked, cancelled) is derived from the task and its linked runs, never stored. Schema v9 (migration v8 → v9) adds the plan list, department objective and lead, meeting objective, decisions and follow-up tasks, notification keys and dismissal, and the open-assignment warning threshold.
+**Alternatives rejected**: _A separate assignment entity with its own status_ (a second task system, and two sources of truth). _Storing assignment status_ (it would drift from the runs and tasks that decide it).
+
+## TD-112: One run per assignment, enforced by the runtime
+
+**Decision**: A run can carry a `link` to a plan assignment, or to a participant's meeting preparation. `start` returns the existing run for a link instead of starting another, checked before the busy check and again inside the employee's exclusive lock, so two tabs, repeated driver passes or a stale UI cannot duplicate it. A continuation (TD-106) keeps its predecessor's link and its repeat guard. The driver starts an assignment only when the plan is launched, its prerequisites are completed and it has never had a run. A failed assignment waits for the founder; nothing is retried automatically.
+**Alternatives rejected**: _A queue service with its own state_ (a second execution engine). _Retrying failed assignments automatically_ (an unbounded loop the founder did not ask for).
+
+## TD-113: The coordinator drafts; it never acts
+
+**Decision**: The coordinator is one bounded structured model call (`propose_assignments`, at most one repair: 2 calls), using the provider and model of an employee the founder chooses. It receives only the objective, the project and a roster (role, department, brief, derived workload, readiness), and has no workspace tools, no business tools and no runs. Its output is schema-validated, checked against the roster and validated by the same domain rules as a founder's plan, then saved only as a **draft**. The founder edits and launches it, or discards it. The new commands (plans, departments, meeting decisions and follow-ups, notifications) require the founder-only `workforce.coordinate` or `notification.manage` permission, which can never be granted. They are deliberately not business actions, so no AI employee can request them through the gateway.
+**Alternatives rejected**: _A coordinator agent with tools_ (it could act, loop or exceed the founder's intent). _Agent-to-agent conversation_ (out of scope; unbounded; unverifiable).
+
+## TD-114: Notifications come from derived events, once per key
+
+**Decision**: `deriveWorkforceEvents` derives real events from the workspace and run store: approval requested, assignment completed, failed or blocked, dependency complete, plan draft ready, report ready, provider failure needing the founder, overdue AI-held or coordinated task, meeting preparation ready or needed, meeting summary ready. Each has a stable key. The `notify` command creates at most one notification per key on the current state, and every tab runs the notifier: a second tab or a repeat is a no-op, and a stale tab's write is refused by the existing revision check. Dismissal keeps the record (dismissed and read) so its key is never raised again. Desktop alerts are opt-in and need the browser's permission; the in-app centre works without them. Individual tool calls never notify.
+
+## TD-115: Meetings coordinate through written preparation and founder decisions
+
+**Decision**: There is no simulated conversation. Each participant can be asked to prepare: one read-only preparation run, linked to the meeting and that participant. The founder records decisions; decisions are never generated, and no AI employee can record one. The summary is derived and keeps apart decisions (founder), updates and open questions (employees' own words) and suggested follow-ups (model-generated). A suggestion becomes a task only when the founder creates it, linked to the meeting and project.
+
+## TD-116: Workload is derived, with its reasons; capacity is a warning
+
+**Decision**: An employee's workload state comes from records only: unavailable (access not active), waiting (a run waits for the founder), busy (a run in progress, or a task in progress), at capacity (open coordinated assignments ≥ `maxOpenAssignments`, default 3), blocked (an assignment blocked by a failed or cancelled prerequisite, or only blocked tasks), or available. Every state carries the sentences that justify it. There are no productivity scores or percentages, and tool calls are not counted as work. Capacity warns before launch and never assigns or refuses by itself. The default of 3 follows from the runtime running one assignment at a time per employee: a third already waits behind two.
+
 ## Risk register
 
 Added with the isometric direction: **R15** depth-sorting artefacts with multi-tile furniture and walls (mitigate: front-most-tile rule, per-tile layers, wall cutaways); **R16** procedural pixel art falling well short of the reference (mitigate: texture-provider seam, dedicated art pass); **R17** blurry pixels at fractional zoom/DPR (mitigate: integer zoom, `pixelArt`, whole-pixel positions).

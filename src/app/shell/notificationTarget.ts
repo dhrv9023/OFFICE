@@ -15,6 +15,11 @@ export function targetOf(
   if (id.startsWith('emp_')) return { label: 'Open employees', path: ROUTES.employees };
   if (id.startsWith('apr_')) return { label: 'Review request', path: ROUTES.approvals };
   if (id.startsWith('dept_'))
-    return { label: 'Open department', path: `${ROUTES.employees}#${id}` };
+    return { label: 'Open department', path: `${ROUTES.workforce}/departments/${id}` };
+  // Phase 2.7
+  if (id.startsWith('cpl_'))
+    return { label: 'Open objective', path: `${ROUTES.workforce}/plans/${id}` };
+  if (id.startsWith('run_')) return { label: 'Open run', path: `${ROUTES.runs}/${id}` };
+  if (id.startsWith('mtg_')) return { label: 'Open meetings', path: ROUTES.meetings };
   return null;
 }

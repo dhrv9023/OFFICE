@@ -176,11 +176,21 @@ See [PHASE_2_6_REPORT.md](PHASE_2_6_REPORT.md).
 - **Approvals:** a read-only preview of whether approving would apply, the target as it is now, and the evidence gathered.
 - **Office:** sprites and rosters show running and waiting AI work and suspended access, derived from runs.
 
-### 2.7 Next (recommended)
+### 2.7 Workforce coordination and business operations — ✅ implemented (pending founder review)
 
-- Evaluate one more local model that fits 4 GB VRAM (needs the founder's go-ahead to download), and run Gemini on scenarios s4–s10 on a fresh quota day.
-- Notify the founder when a run needs a decision or stops, even while the tab is in the background.
-- Streaming, more proposal tools (meetings, projects), per-model price tables.
+See [PHASE_2_7_REPORT.md](PHASE_2_7_REPORT.md).
+
+- **Objectives and delegation:** the founder defines an objective, drafts assignments by hand or with a bounded coordinator, reviews problems, warnings and readiness, and launches. Each assignment becomes a task and runs through the existing runtime in dependency order, at most once.
+- **Workforce, departments, workload:** a Workforce page and department workspaces from real state; workload derived with its reasons; capacity warnings.
+- **Meetings:** written preparation by participants, founder-recorded decisions, a derived summary, follow-up tasks on request.
+- **Notifications:** real events, once per key, across tabs; dismissal; opt-in desktop alerts.
+- **Reports:** a consolidated report per objective separating verified facts, employee-reported findings and AI recommendations.
+
+### 2.8 Next (recommended)
+
+- Commit the Phase 2.5–2.7 work at safe checkpoints (see the Phase 2.7 report).
+- Gemini on the remaining scenarios s4–s10, and the coordinator on a few more objectives.
+- Evaluate one more local model within 4 GB VRAM (needs the founder's go-ahead to download).
 - A backend design spike: authentication, a secret manager, per-user authorization.
 
 ### Later in Phase 2

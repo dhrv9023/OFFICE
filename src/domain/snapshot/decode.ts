@@ -508,6 +508,7 @@ const runLink: Decoder<RunLink> = (value, path, issues) => {
     return shape<Extract<RunLink, { kind: 'meeting_preparation' }>>({
       kind: oneOf(['meeting_preparation'] as const),
       meetingId: id('meeting'),
+      employeeId: id('employee'),
     })(value, path, issues);
   }
   return fail(issues, path, 'must be an assignment or meeting-preparation link');

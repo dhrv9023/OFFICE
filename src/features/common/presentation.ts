@@ -170,5 +170,6 @@ export function displayStatus(
   }
   if (agent === 'unavailable')
     return { label: 'Unavailable (suspended)', tone: 'neutral', working: false };
+  if (agent === 'blocked') return { label: 'Blocked assignment', tone: 'danger', working: false };
   return { ...WORK_STATUS[work], working: work === 'working' };
 }

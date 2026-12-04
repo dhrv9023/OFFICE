@@ -1,6 +1,7 @@
 import {
   Activity,
   Bot,
+  Network,
   Building2,
   CalendarDays,
   FolderKanban,
@@ -22,6 +23,7 @@ export const ROUTES = {
   meetings: '/meetings',
   approvals: '/approvals',
   runs: '/runs',
+  workforce: '/workforce',
   activity: '/activity',
   settings: '/settings',
 } as const;
@@ -66,6 +68,13 @@ export const NAV_SECTIONS: readonly NavSection[] = [
         'Virtual Office',
         Building2,
         'Your team at work, floor by floor.',
+      ),
+      item(
+        'Headquarters',
+        ROUTES.workforce,
+        'Workforce',
+        Network,
+        'Objectives, assignments and departments: who is doing what, and what needs you.',
       ),
       item(
         'Headquarters',

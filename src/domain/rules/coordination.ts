@@ -524,3 +524,20 @@ export function assignmentInstruction(
     .join('\n\n');
   return text.length > INSTRUCTION_LIMIT ? `${text.slice(0, INSTRUCTION_LIMIT - 1)}…` : text;
 }
+
+/** Whether an employee holds an open assignment that is blocked or needs the founder (Phase 2.7). */
+export function hasBlockedAssignment(
+  employeeId: EmployeeId,
+  state: Pick<WorkspaceState, 'plans' | 'tasks'>,
+  runs: readonly Run[],
+): boolean {
+  return state.plans.some(
+    (plan) =>
+      plan.status === 'launched' &&
+      plan.assignments.some((assignment) => {
+        if (assignment.employeeId !== employeeId) return false;
+        const status = assignmentStatus(plan, assignment, state, runs);
+        return status === 'blocked' || status === 'failed';
+      }),
+  );
+}

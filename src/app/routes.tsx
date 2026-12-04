@@ -9,6 +9,9 @@ import { ProjectDetailsPage } from '@/features/projects/ProjectDetailsPage';
 import { ProjectsPage } from '@/features/projects/ProjectsPage';
 import { RunDetailPage } from '@/features/runs/RunDetailPage';
 import { RunsPage } from '@/features/runs/RunsPage';
+import { DepartmentPage } from '@/features/workforce/DepartmentPage';
+import { PlanPage } from '@/features/workforce/PlanPage';
+import { WorkforcePage } from '@/features/workforce/WorkforcePage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { AppShell } from './AppShell';
@@ -30,6 +33,9 @@ export const appRoutes: RouteObject[] = [
       { path: ROUTES.tasks, element: <TasksPage /> },
       { path: ROUTES.meetings, element: <MeetingsPage /> },
       { path: ROUTES.approvals, element: <ApprovalsPage /> },
+      { path: ROUTES.workforce, element: <WorkforcePage /> },
+      { path: `${ROUTES.workforce}/departments/:departmentId`, element: <DepartmentPage /> },
+      { path: `${ROUTES.workforce}/plans/:planId`, element: <PlanPage /> },
       { path: ROUTES.runs, element: <RunsPage /> },
       { path: `${ROUTES.runs}/:runId`, element: <RunDetailPage /> },
       { path: ROUTES.activity, element: <ActivityPage /> },

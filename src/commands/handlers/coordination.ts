@@ -26,8 +26,9 @@ import {
   type Task,
   type WorkspaceState,
 } from '@/domain/types';
-import { activityEvent, checkActor, commit, notification } from '../support';
+import { activityEvent, checkActor, commit, detachNotifications, notification } from '../support';
 import type { CommandHandler } from '../types';
+import { assignTask } from './assignTask';
 import { changeTaskStatus } from './changeTaskStatus';
 import { createTask } from './createTask';
 
@@ -118,9 +119,24 @@ export const createPlan: CommandHandler<PlanDraftInput, CoordinationPlan> = (
   }
   const problems = validatePlan(plan, state);
   if (problems.length > 0) return err(problemsError(problems));
+  const plans = keep([...state.plans, plan]);
+  // Notifications about plans trimmed from history lose their pointer (they stay readable).
+  const dropped = new Set<string>(
+    state.plans.filter((item) => !plans.some((kept) => kept.id === item.id)).map((item) => item.id),
+  );
   return ok({
     value: plan,
-    state: commit(state, { plans: keep([...state.plans, plan]) }, [], []),
+    state: commit(
+      state,
+      {
+        plans,
+        ...(dropped.size > 0
+          ? { notifications: detachNotifications(state.notifications, dropped) }
+          : {}),
+      },
+      [],
+      [],
+    ),
   });
 };
 
@@ -568,4 +584,63 @@ export const dismissNotification: CommandHandler<
       notifications: state.notifications.map((item) => (item.id === current.id ? dismissed : item)),
     },
   });
+};
+
+export interface ReassignAssignmentInput {
+  readonly planId: PlanId;
+  readonly assignmentId: string;
+  readonly employeeId: EmployeeId;
+  /** The application confirms the assignment has not started (runs live in their own store). */
+  readonly notStarted: boolean;
+}
+
+/**
+ * The founder gives a launched plan's assignment to someone else, before it
+ * starts: the task is reassigned through the existing assignTask handler and
+ * the plan's owner follows, in one change. Never silent, never after a start.
+ */
+export const reassignAssignment: CommandHandler<ReassignAssignmentInput, CoordinationPlan> = (
+  state,
+  input,
+  context,
+) => {
+  const actor = checkActor(state, context);
+  if (!actor.ok) return actor;
+  const found = findPlan(state, input.planId);
+  if (!found.ok) return found;
+  const plan = found.value;
+  if (plan.status !== 'launched') {
+    return err(
+      conflict(
+        'plan_closed',
+        'Only a launched plan’s assignments are reassigned here; edit a draft directly.',
+      ),
+    );
+  }
+  const assignment = plan.assignments.find((item) => item.id === input.assignmentId);
+  if (!assignment?.taskId) return err(notFound('task', input.assignmentId));
+  if (!input.notStarted) {
+    return err(
+      conflict('plan_closed', 'This assignment has started; continue or cancel it instead.'),
+    );
+  }
+  const employee = state.employees[input.employeeId];
+  if (!employee) return err(validationError('employeeId', 'Choose an existing employee.'));
+  const moved = assignTask(
+    state,
+    { taskId: assignment.taskId, assigneeId: employee.id, allowCrossDepartment: true },
+    context,
+  );
+  if (!moved.ok) return moved;
+  const next = moved.value.state;
+  const updated: CoordinationPlan = {
+    ...plan,
+    updatedAt: context.clock.now(),
+    assignments: plan.assignments.map((item) =>
+      item.id === assignment.id
+        ? { ...item, employeeId: employee.id, departmentId: employee.departmentId }
+        : item,
+    ),
+  };
+  return ok({ value: updated, state: commit(next, { plans: replacePlan(next, updated) }, [], []) });
 };

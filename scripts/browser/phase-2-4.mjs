@@ -476,11 +476,15 @@ await page.evaluate(`(async () => {
   });
 })()`);
 await a.go('/');
+// The current schema, read from the app (Phase 2.7 moved it to 9): the upgrade must reach it.
+const SCHEMA = await page.evaluate(
+  `import('/src/domain/snapshot/format.ts').then((m) => m.SNAPSHOT_SCHEMA_VERSION)`,
+);
 const upgraded = await disk();
 check(
-  'a Phase 2.3 database (IndexedDB v2, schema 7, runs without plans) upgrades to v3 / schema 8 in place',
+  'a Phase 2.3 database (IndexedDB v2, schema 7, runs without plans) upgrades to v3 / the current schema in place',
   upgraded.version === 3 &&
-    upgraded.record.schemaVersion === 8 &&
+    upgraded.record.schemaVersion === SCHEMA &&
     upgraded.runs.length === beforeUpgrade.runs.length &&
     upgraded.runs.every(
       (run) => run.plan === null && run.deliverable === null && Number.isInteger(run.toolCalls),
@@ -539,7 +543,7 @@ await inApp(
 const afterImport = strip((await disk()).runs);
 check(
   'export → reset → import restores every run with its plan and deliverable exactly',
-  JSON.parse(exported).schemaVersion === 8 &&
+  JSON.parse(exported).schemaVersion === SCHEMA &&
     afterImport.some((run) => run.deliverable?.findings?.[0] === 'Three active projects.') &&
     JSON.stringify(afterImport) === JSON.stringify(beforeExport),
 );
