@@ -1,6 +1,6 @@
 -- Phase 2.9 G3 ROLLBACK (manual, operator-only; NOT a migration).
 --
--- Removes everything the two G3 migrations created and un-records them, so that
+-- Removes everything the three G3 migrations created and un-records them, so that
 -- `supabase migration up` can re-apply them. Runs in ONE transaction.
 -- REFUSES (and changes nothing) while any job data exists: jobs, events, executors,
 -- limits or failed-claim records. Procedure with data present: cancel queued and
@@ -22,6 +22,10 @@ begin
       message = 'g3_rollback_refused: job tables contain data (drain, archive and purge first)';
   end if;
 end $$;
+
+-- G3 migration 3 (resume approval guard): trigger on a G1 table.
+drop trigger approvals_pending_lock on app.approvals;
+drop function app_private.lock_pending_approval();
 
 -- Functions (G3 migration 2)
 drop function worker_api.claim_job(text, text);
@@ -89,6 +93,6 @@ revoke usage on schema worker_api from app_worker;
 revoke usage on schema api_private from app_api;
 
 delete from supabase_migrations.schema_migrations
- where version in ('20261205140000', '20261205140100');
+ where version in ('20261205140000', '20261205140100', '20261205150000');
 
 commit;

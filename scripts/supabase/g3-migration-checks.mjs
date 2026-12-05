@@ -5,7 +5,7 @@
 // 1. G3 is applied (fresh reset expected beforehand).
 // 2. Rollback with job data present is REFUSED and changes nothing.
 // 3. Rollback with empty job tables removes every G3 object and un-records G3.
-// 4. `supabase migration up` re-applies exactly the two G3 migrations.
+// 4. `supabase migration up` re-applies exactly the three G3 migrations.
 // 5. A second `migration up` applies nothing.
 // 6. G1/G2 objects (tables, G2 policies) are intact throughout.
 // Leaves the database with G3 applied and no job data.
@@ -42,7 +42,7 @@ const g3State = async () => {
     to_regclass('app_private.jobs') is not null as jobs,
     (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'worker_api') as worker_fns,
     (select count(*)::int from pg_policies where 'lease_owner' = any (roles)) as lease_policies,
-    (select count(*)::int from supabase_migrations.schema_migrations where version in ('20261205140000', '20261205140100')) as recorded,
+    (select count(*)::int from supabase_migrations.schema_migrations where version in ('20261205140000', '20261205140100', '20261205150000')) as recorded,
     (select count(*)::int from pg_policies where schemaname = 'app' and 'app_api' = any (roles)) as g2_policies,
     (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind = 'r') as app_tables`);
   return r.rows[0];
@@ -51,7 +51,7 @@ const g3State = async () => {
 const applied = await g3State();
 check(
   'G3 applied at start',
-  applied.jobs && applied.worker_fns === 8 && applied.recorded === 2,
+  applied.jobs && applied.worker_fns === 8 && applied.recorded === 3,
   JSON.stringify(applied),
 );
 
@@ -101,10 +101,11 @@ await client.end();
 // 4. Re-apply, 5. no-op.
 const up = run('npx supabase migration up');
 check(
-  'migration up re-applies exactly the two G3 migrations',
+  'migration up re-applies exactly the three G3 migrations',
   up.code === 0 &&
     /20261205140000_g3_jobs_tables/.test(up.out) &&
     /20261205140100_g3_lease_functions/.test(up.out) &&
+    /20261205150000_g3_resume_approval_guard/.test(up.out) &&
     !/20261205120000|20261205130000/.test(up.out),
   `exit ${String(up.code)}`,
 );
