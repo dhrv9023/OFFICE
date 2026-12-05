@@ -22,7 +22,9 @@
     "supabase:stop": "supabase stop",
     "supabase:probes": "node scripts/supabase/preparation-probes.mjs",
     "test:db": "vitest run --config vitest.db.config.ts",
-    "test:db:sql": "supabase test db"
+    "test:db:sql": "supabase test db",
+    "test:db:perf": "vitest run --config vitest.db.perf.config.ts --silent=false",
+    "test:db:migrations": "node scripts/supabase/g3-migration-checks.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",

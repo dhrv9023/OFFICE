@@ -262,7 +262,12 @@ export default defineConfig(
     rules: restrict(PHASER_ONLY_IN_GAME, NO_STORE_WRITES, SERVICES_STAND_ALONE),
   },
   {
-    files: ['eslint.config.js', 'vite.config.ts', 'vitest.db.config.ts'],
+    files: [
+      'eslint.config.js',
+      'vite.config.ts',
+      'vitest.db.config.ts',
+      'vitest.db.perf.config.ts',
+    ],
     languageOptions: { globals: globals.node },
   },
   {

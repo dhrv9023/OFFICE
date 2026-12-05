@@ -53,6 +53,17 @@ Other planned owner roles (NOLOGIN, no BYPASSRLS, never used by a process):
 
 All writes also require the organization to be `active`. "Member" means an ACTIVE membership; suspended, removed and invited memberships grant nothing.
 
+## 2c. G3 implemented privileges (VERIFIED: G3 pgTAP 20/20, G3 behavioural tests 32/32)
+
+| Role                    | Gains in G3                                                                                                 | Denied (tested)                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `app_worker`            | USAGE `worker_api`; EXECUTE on 8 worker functions                                                           | every table; `api_private`; internal helpers; Vault                |
+| `lease_owner` (NOLOGIN) | SELECT on 16 workspace tables (lease organization only); UPDATE on the leased run; job tables per D1        | INSERT/DELETE on any workspace table; UPDATE except the leased run |
+| `api_owner` (NOLOGIN)   | `jobs` SELECT/INSERT/UPDATE and `job_events` INSERT (verified member / manager); SELECT `runs`, `approvals` | DELETE on jobs; executors; Vault                                   |
+| `app_api`               | USAGE `api_private`; EXECUTE on 3 job functions                                                             | `worker_api.*`; every `app_private` table                          |
+
+D1 (cross-organization visibility) exists only on `app_private.jobs`, for `lease_owner`. Details: `PHASE_2_9_G3_REPORT.md` §7–8.
+
 ## 3. Trust boundaries
 
 | Boundary                          | Enforced by the DB alone?                                                                                           |

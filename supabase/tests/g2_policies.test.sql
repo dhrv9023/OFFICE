@@ -7,14 +7,16 @@ set local search_path = extensions, public;
 
 select plan(6);
 
--- Policies exist only for the API role and the narrow api_owner (never PUBLIC,
--- anon, authenticated, service_role or the worker).
+-- Policies exist only for the API role and the narrow owner roles (never PUBLIC,
+-- anon, authenticated, service_role or the worker). G3 (2026-12-05) added
+-- lease_owner, the NOLOGIN owner of the worker functions; its policies are
+-- constrained separately in supabase/tests/g3_jobs.test.sql.
 select is_empty(
   $$ select schemaname || '.' || tablename || ':' || policyname || ' to ' || array_to_string(roles, ',')
        from pg_policies
       where schemaname in ('app', 'app_private', 'api_private', 'worker_api')
-        and not (roles <@ array['app_api', 'api_owner']::name[]) $$,
-  'every policy targets only app_api or api_owner'
+        and not (roles <@ array['app_api', 'api_owner', 'lease_owner']::name[]) $$,
+  'every policy targets only app_api, api_owner or lease_owner'
 );
 
 -- Every privilege app_api holds on a table is backed by at least one app_api policy
