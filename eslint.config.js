@@ -22,11 +22,19 @@ import tseslint from 'typescript-eslint';
  * Each rule is `[patterns, message]`. `patterns` is a list of gitignore-style globs,
  * or a single regex string. Several rules can apply to one set of files.
  */
+/**
+ * Phase 2.9: database and JWT libraries are server-only. Every browser rule set
+ * includes this (flat-config rule blocks replace, not merge, each other).
+ */
+const SERVER_ONLY = [
+  ['pg', 'pg/*', 'pg-*', 'jose', 'jose/*'],
+  'pg and jose are server-only (Phase 2.9). The browser never talks to PostgreSQL or verifies tokens itself.',
+];
 const restrict = (...rules) => ({
   'no-restricted-imports': [
     'error',
     {
-      patterns: rules.map(([patterns, message]) =>
+      patterns: [...rules, SERVER_ONLY].map(([patterns, message]) =>
         typeof patterns === 'string' ? { regex: patterns, message } : { group: patterns, message },
       ),
     },
@@ -83,6 +91,11 @@ export default defineConfig(
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
+  },
+  {
+    // Catch-all for src/ files no layer block below covers (main.tsx, evaluation/, test/).
+    files: ['src/**/*.{ts,tsx}'],
+    rules: restrict(),
   },
   {
     files: ['src/domain/**'],
@@ -171,6 +184,7 @@ export default defineConfig(
               message:
                 'runtime/ receives gateways and readers by injection; import their types only.',
             },
+            { group: SERVER_ONLY[0], message: SERVER_ONLY[1] },
             {
               group: [
                 '@/stores/**',

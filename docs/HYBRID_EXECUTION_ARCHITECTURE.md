@@ -83,6 +83,15 @@ If no executor has the capability (local mode with the founder's machine off), t
 
 ## 6. What Phase 2.9 builds
 
+> **Phase 2.9 preparation revision (2026-12-05), approved in principle, not implemented:**
+>
+> - executors **propose** actions and the trusted API **executes** them through the command gateway (W1), so "runs the existing runtime against the server's command gateway" means proposals confirmed by the API, never direct writes;
+> - the jobs table is not reachable by any login role: transitions go only through lease-validated database functions (token hash, generation, `clock_timestamp()`);
+> - a run waiting for approval ends its lease as `paused` and is re-queued by the decision;
+> - leases are 60 s with a 20 s heartbeat (W3).
+>
+> Details: `PHASE_2_9_WORKER_SECURITY_DESIGN.md`. Local-agent pairing (item 4) is deferred to Phase 2.10 (D6).
+
 1. A `jobs` table with the fields above, RLS by organization, and unique `(organization_id, idempotency_key)`.
 2. Server endpoints `claim`, `heartbeat`, `result` and `cancel`, each calling these functions inside a transaction.
 3. A cloud worker for managed and BYOK providers that runs the existing `runtime` against the server's command gateway.

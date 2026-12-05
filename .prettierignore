@@ -5,3 +5,5 @@ package-lock.json
 .claude
 # Recorded benchmark evidence: kept exactly as written
 docs/evaluation
+# Generated and rewritten by the Supabase CLI (Phase 2.9)
+supabase/config.jsonc

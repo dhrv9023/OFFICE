@@ -199,6 +199,11 @@ See [PHASE_2_8_REPORT.md](PHASE_2_8_REPORT.md) and [SAAS_ARCHITECTURE.md](SAAS_A
 
 ### 2.9 Next (recommended): Supabase and backend foundation
 
+**Status (2026-12-05): preparation complete, implementation not approved.**
+
+- Local Supabase stack, approved packages, worker and API security design (W1–W3) and gates G0–G6 are in place: see `docs/PHASE_2_9_PREIMPLEMENTATION_REPORT.md` and `docs/PHASE_2_9_PLAN.md` (revision 2).
+- No schema, auth, API or worker exists yet.
+
 - Authentication (Supabase Auth), organizations and memberships tables, invitations.
 - Postgres schema from the ownership matrix: `organization_id` everywhere, composite foreign keys, RLS on every table.
 - A `StorageService` that applies change sets; first upload of a local workspace.

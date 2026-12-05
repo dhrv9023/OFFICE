@@ -72,6 +72,8 @@ The source of truth is `ENTITY_OWNERSHIP` in `src/domain/rules/tenancy.ts`, and 
 
 ## Cloud mapping
 
+> **Phase 2.9 preparation revision (2026-12-05).** The cloud mapping distinguishes live structure, immutable execution evidence, audit records and notification/activity history. Only live references get foreign keys; history may outlive what it mentions. The retention classes and the exception list are in `PHASE_2_9_PLAN.md` §2, and the catalog test fails if a live reference lacks its foreign key or an unlisted reference has none.
+
 - Every organization-class table has `organization_id NOT NULL` and primary key `(organization_id, id)`.
 - Every live reference becomes a composite foreign key `(organization_id, ref_id) → parent(organization_id, id)`. A row cannot point into another organization even if application code is wrong.
 - History references are plain columns. The organization check happens at write time (layer 5) and through RLS.

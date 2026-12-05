@@ -148,6 +148,16 @@ Each threat lists five things: the attack scenario, its impact, the protection t
 
 ## 5. What a reviewer should check in Phase 2.9
 
+> **Phase 2.9 preparation revision (2026-12-05).** Where this list or §4 conflicts with the approved Phase 2.9 design, the design wins:
+>
+> - leases are **database-issued, hash-stored tokens with a generation**, validated inside every worker function by the database clock, not a conditional `UPDATE … WHERE token = ?` issued by the worker;
+> - the worker has **no table access** and only **proposes**; the API executes through the gateway (W1);
+> - browsers get **no PostgREST access** (W2);
+> - **no application object may live in the `public` schema** (Supabase default privileges; verified);
+> - the API's identity assertion is a documented **trust boundary**, not something RLS protects against.
+>
+> See `PHASE_2_9_WORKER_SECURITY_DESIGN.md` and `PHASE_2_9_DATABASE_PRIVILEGE_MATRIX.md`. Nothing there is implemented yet.
+
 1. RLS is enabled on every table, with a policy per table. A CI check fails if any table lacks RLS.
 2. Composite foreign keys exist for every live reference in the ownership matrix.
 3. The server never accepts `organization_id` without checking membership.
