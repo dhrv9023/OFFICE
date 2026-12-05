@@ -21,6 +21,7 @@
 | 2026-12-05 | G0               | Approved: implementation stage begins with G1 only (stop at the G1 gate with evidence)                                                                                                                                                                       |
 | 2026-12-05 | G1 finding       | `deleteProject` clears `projectId` on meetings about the deleted project (meetings kept, unlinked); `meetings.projectId` stays a LIVE reference. Evidence: `PHASE_2_9_G1_REPORT.md` §3.1                                                                     |
 | 2026-12-05 | G1               | **Approved** (evidence: `PHASE_2_9_G1_REPORT.md`); committed; G2 requires a separate approval                                                                                                                                                                |
+| 2026-12-05 | G2               | **Approved** (evidence: `PHASE_2_9_G2_REPORT.md`); committed; G3 requires a separate approval                                                                                                                                                                |
 
 ### Changes from revision 1
 

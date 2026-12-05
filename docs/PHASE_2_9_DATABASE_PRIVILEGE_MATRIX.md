@@ -36,6 +36,23 @@ Other planned owner roles (NOLOGIN, no BYPASSRLS, never used by a process):
 - `lease_owner` owns the lease, run and context functions. It has narrow grants on `app_private.jobs`, `executors` and `job_claims`, SELECT on workspace tables, and INSERT/UPDATE on `app.runs`, `usage_records` and `event_outbox`;
 - `api_owner` owns `api_private.*` and may call `vault.create_secret` and `vault.update_secret`, but never reads decrypted secrets.
 
+## 2b. G2 implemented floors (VERIFIED by the G2 isolation matrix, 3,240 checks)
+
+| Tables                                             | `app_api` read                                                                                           | `app_api` write                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Command aggregate (13 collections + 3 join tables) | viewer (uniform: the command path loads the whole aggregate; admin-only display is API response shaping) | member; admin for `access_profiles`, `agent_configs` |
+| `organization_settings`                            | viewer                                                                                                   | admin                                                |
+| `organizations`                                    | viewer                                                                                                   | revision bump: member (no insert/delete)             |
+| `runs`                                             | manager                                                                                                  | manager                                              |
+| `provider_configurations`                          | admin                                                                                                    | admin                                                |
+| `memberships`                                      | viewer                                                                                                   | none (G4 functions)                                  |
+| `profiles`                                         | self or active co-member                                                                                 | none                                                 |
+| `invitations`, `usage_records`, `credentials_meta` | admin                                                                                                    | none                                                 |
+| `command_log`                                      | own entries                                                                                              | own entries (append)                                 |
+| `event_outbox`                                     | none                                                                                                     | member (append)                                      |
+
+All writes also require the organization to be `active`. "Member" means an ACTIVE membership; suspended, removed and invited memberships grant nothing.
+
 ## 3. Trust boundaries
 
 | Boundary                          | Enforced by the DB alone?                                                                                           |

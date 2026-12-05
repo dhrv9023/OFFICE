@@ -220,12 +220,35 @@ async function deleteEntity(
   );
 }
 
-/** Inserts a whole workspace (organization, settings, every collection). */
-export async function insertWorkspace(client: pg.Client, state: WorkspaceState) {
+/**
+ * Inserts a whole workspace (organization, settings, every collection). Since G2 an
+ * organization must keep an active owner (checked at commit), so an owner membership
+ * is added: for `ownerId` if given, otherwise for a throwaway auth user created in the
+ * caller's (rolled-back) transaction.
+ */
+export async function insertWorkspace(
+  client: pg.Client,
+  state: WorkspaceState,
+  options: { readonly ownerId?: string } = {},
+) {
   const org = state.organization;
   await client.query(
     `insert into app.organizations (id, name, slug, status, created_at) values ($1, $2, $3, $4, $5)`,
     [org.id, org.name, org.slug, org.status, org.createdAt],
+  );
+  const ownerId =
+    options.ownerId ??
+    (
+      await client.query<{ id: string }>(
+        `insert into auth.users (id, email, aud, role)
+         values (gen_random_uuid(), 'owner-' || gen_random_uuid() || '@fixture.test', 'authenticated', 'authenticated')
+         returning id`,
+      )
+    ).rows[0]?.id;
+  await client.query(
+    `insert into app.memberships (organization_id, user_id, role, status, joined_at)
+     values ($1, $2, 'owner', 'active', now())`,
+    [org.id, ownerId],
   );
   await upsert(client, 'organization_settings', { organization_id: org.id, body: state.settings }, [
     'organization_id',

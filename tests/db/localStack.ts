@@ -10,6 +10,10 @@ export interface LocalStack {
   readonly dbUrl: string;
   readonly apiUrl: string;
   readonly anonKey: string;
+  /** TEST FIXTURES ONLY (creating local auth users). Never used on a request path. */
+  readonly serviceRoleKey: string;
+  /** Legacy HS256 secret, only to verify an HS256 token if GoTrue issues one. */
+  readonly jwtSecret: string;
 }
 
 let cached: LocalStack | null = null;
@@ -37,7 +41,12 @@ export function localStack(): LocalStack {
     dbUrl,
     apiUrl: env.API_URL ?? '',
     anonKey: env.ANON_KEY ?? env.PUBLISHABLE_KEY ?? '',
+    serviceRoleKey: env.SERVICE_ROLE_KEY ?? env.SECRET_KEY ?? '',
+    jwtSecret: env.JWT_SECRET ?? '',
   };
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(cached.apiUrl)) {
+    throw new Error('Refusing to run: API_URL is not the local (loopback) stack.');
+  }
   return cached;
 }
 
