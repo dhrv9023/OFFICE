@@ -153,6 +153,30 @@ describe('deleteProject', () => {
     expect(h.state().activity.some((event) => event.eventType === 'project.created')).toBe(true);
   });
 
+  it('keeps meetings about the project but removes their project link (Phase 2.9 G1)', () => {
+    const other = unwrap(h.commands.createProject(USER_ACTOR, { name: 'Other' }));
+    const schedule = (title: string, project: ProjectId | null, startsAt: string) =>
+      unwrap(
+        h.commands.scheduleMeeting(USER_ACTOR, {
+          title,
+          participantIds: [EMP.alex, EMP.sarah],
+          roomId: 'room_meeting',
+          startsAt,
+          durationMinutes: 30,
+          projectId: project,
+        }),
+      );
+    const about = schedule('Kickoff', projectId, '2026-02-02T10:00');
+    const elsewhere = schedule('Other sync', other.id, '2026-02-02T14:00');
+    const before = h.state().meetings[elsewhere.id];
+
+    unwrap(h.commands.deleteProject(USER_ACTOR, { projectId }));
+
+    expect(h.state().meetings[about.id]).toMatchObject({ title: 'Kickoff', projectId: null });
+    // Meetings about other projects are untouched (same object: not part of the change set).
+    expect(h.state().meetings[elsewhere.id]).toBe(before);
+  });
+
   it('deletes an empty project', () => {
     unwrap(h.commands.deleteProject(USER_ACTOR, { projectId }));
     expect(h.state().projects).toEqual({});

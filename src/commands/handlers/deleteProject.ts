@@ -22,7 +22,9 @@ export interface DeleteProjectOutput {
 
 /**
  * Deletes a project together with all of its tasks. Employees working on those
- * tasks are freed, and notifications about the deleted entities lose their link.
+ * tasks are freed, meetings about the project lose their project link (the
+ * meetings themselves are kept; Phase 2.9 G1: `meetings.projectId` is a live
+ * reference), and notifications about the deleted entities lose their link.
  * The activity log keeps its history.
  */
 export const deleteProject: CommandHandler<DeleteProjectInput, DeleteProjectOutput> = (
@@ -42,6 +44,15 @@ export const deleteProject: CommandHandler<DeleteProjectInput, DeleteProjectOutp
     .map((task) => task.id);
   const deleted = new Set<string>([project.id, ...deletedTaskIds]);
   const now = context.clock.now();
+  // Unchanged meetings keep their identity, so the change set lists only those unlinked.
+  let unlinked = 0;
+  const meetings = Object.fromEntries(
+    Object.entries(state.meetings).map(([id, meeting]) => {
+      if (meeting.projectId !== project.id) return [id, meeting];
+      unlinked += 1;
+      return [id, { ...meeting, projectId: null, updatedAt: now }];
+    }),
+  ) as typeof state.meetings;
   const taskNote =
     deletedTaskIds.length === 0
       ? ''
@@ -54,6 +65,7 @@ export const deleteProject: CommandHandler<DeleteProjectInput, DeleteProjectOutp
       {
         projects: withoutKeys(state.projects, deleted),
         tasks: withoutKeys(state.tasks, deleted),
+        ...(unlinked > 0 ? { meetings } : {}),
         notifications: detachNotifications(state.notifications, deleted),
       },
       [

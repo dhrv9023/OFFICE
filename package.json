@@ -20,7 +20,9 @@
     "bench:live": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run src/evaluation/benchmark.live.test.ts --silent=false",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
-    "supabase:probes": "node scripts/supabase/preparation-probes.mjs"
+    "supabase:probes": "node scripts/supabase/preparation-probes.mjs",
+    "test:db": "vitest run --config vitest.db.config.ts",
+    "test:db:sql": "supabase test db"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",

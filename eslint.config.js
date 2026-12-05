@@ -262,8 +262,47 @@ export default defineConfig(
     rules: restrict(PHASER_ONLY_IN_GAME, NO_STORE_WRITES, SERVICES_STAND_ALONE),
   },
   {
-    files: ['eslint.config.js', 'vite.config.ts'],
+    files: ['eslint.config.js', 'vite.config.ts', 'vitest.db.config.ts'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // Phase 2.9 database tests: Node only, against the LOCAL Supabase stack. They may
+    // use pg and the shared domain/command layers; never browser stores, storage or UI.
+    files: ['tests/db/**/*.ts'],
+    languageOptions: { globals: globals.node },
+    // Not `restrict()`: that helper adds the browser's pg/jose ban, which does not apply here.
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // Exactly the browser composition root; @/commands/createCommands etc. are allowed.
+              regex: '^@/commands$',
+              message: 'Database tests must not import the browser composition root (@/commands).',
+            },
+            {
+              group: [
+                '@/stores/**',
+                '@/services/**',
+                '@/game/**',
+                '@/features/**',
+                '@/components/**',
+                '@/app/**',
+                '@/hooks/**',
+                '@/bridge/**',
+                'react',
+                'react-*',
+                'phaser',
+                'idb',
+              ],
+              message:
+                'Database tests use only the server-shared layers (see server/sharedBoundary.test.ts).',
+            },
+          ],
+        },
+      ],
+    },
   },
   // Plain JS files (config, browser verification scripts) are not part of a TS
   // project, so skip type-aware rules for them.
