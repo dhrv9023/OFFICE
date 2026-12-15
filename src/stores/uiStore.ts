@@ -10,6 +10,13 @@ import type { EmployeeId, ProjectId } from '@/domain/ids';
 export interface UiState {
   readonly activeProjectId: ProjectId | null;
   readonly selectedEmployeeId: EmployeeId | null;
+  /**
+   * R4: a request (from the People panel) for the office to show someone: open
+   * their details and move the camera to them. `nonce` makes a repeated request
+   * for the same person a new one. Served by the office page when it is mounted.
+   */
+  readonly focusRequest: { readonly employeeId: EmployeeId; readonly nonce: number } | null;
+  requestEmployeeFocus(employeeId: EmployeeId): void;
   setActiveProject(projectId: ProjectId | null): void;
   selectEmployee(employeeId: EmployeeId | null): void;
   /** Clears every selection. Called when the whole workspace is replaced (import, reset). */
@@ -19,6 +26,12 @@ export interface UiState {
 export const useUiStore = create<UiState>()((set) => ({
   activeProjectId: null,
   selectedEmployeeId: null,
+  focusRequest: null,
+  requestEmployeeFocus: (employeeId) => {
+    set((state) => ({
+      focusRequest: { employeeId, nonce: (state.focusRequest?.nonce ?? 0) + 1 },
+    }));
+  },
   setActiveProject: (activeProjectId) => {
     set({ activeProjectId });
   },
@@ -26,6 +39,6 @@ export const useUiStore = create<UiState>()((set) => ({
     set({ selectedEmployeeId });
   },
   reset: () => {
-    set({ activeProjectId: null, selectedEmployeeId: null });
+    set({ activeProjectId: null, selectedEmployeeId: null, focusRequest: null });
   },
 }));

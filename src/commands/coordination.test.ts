@@ -263,9 +263,12 @@ describe('the office shows blocked coordinated work (Phase 2.7)', () => {
       deliverable: null,
     } as unknown as Run;
     const view = buildOfficeViewModel(h.state(), OFFICE_LAYOUT, null, [failedRun]);
-    const agent = (id: string) => view.employees.find((item) => item.id === id)?.agent;
-    expect(agent(EMP.alex)).toBe('blocked'); // their own assignment needs the founder
-    expect(agent(EMP.sarah)).toBe('blocked'); // waiting on a failed prerequisite
-    expect(agent(EMP.ryan)).toBeNull();
+    // R7.2: the office reads the R7.1 activity rule. Alex's own failed run is now
+    // shown as failed (it was shown as blocked before); Sarah's dependent work is blocked.
+    const indicator = (id: string) =>
+      view.employees.find((item) => item.id === id)?.activity.indicator;
+    expect(indicator(EMP.alex)).toBe('failed'); // their own assignment failed and needs the founder
+    expect(indicator(EMP.sarah)).toBe('blocked'); // waiting on a failed prerequisite
+    expect(indicator(EMP.ryan)).toBeNull();
   });
 });

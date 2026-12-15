@@ -290,6 +290,92 @@ describe('classifyRunFailure', () => {
     expect(executionEntityIds(execution({ result: 'Done' }))).toEqual(['prj_1']);
   });
 
+  // R7.5: the founder can see which record a category was read from.
+  it.each([
+    ['not_configured', 'provider_setup'],
+    ['budget_unenforceable', 'budget_exhausted'],
+    ['record_failed', 'persistence'],
+    ['not_permitted', 'missing_permission'],
+  ])('%s is classified %s, from the recorded code', (code, category) => {
+    expect(classifyRunFailure(ended({ error: { code, message: 'x' } }), [])).toMatchObject({
+      category,
+      basis: { kind: 'error_code', code },
+    });
+  });
+
+  it('classifies refused calls, and says which step showed it', () => {
+    const refused = (name: string, outcome: string) =>
+      classifyRunFailure(
+        run({
+          status: 'completed',
+          endedAt: AT,
+          steps: [step({ name, status: 'refused', outcome })],
+          deliverable: { status: 'failed' } as Run['deliverable'],
+        }),
+        [],
+      );
+    expect(refused('list_tasks', 'Invalid arguments: x')).toMatchObject({
+      category: 'invalid_arguments',
+      basis: { kind: 'step', name: 'list_tasks', status: 'refused' },
+    });
+    expect(refused('submit_plan', 'Too many steps.')?.category).toBe('invalid_plan');
+    expect(refused('x', 'There is no tool named x.')?.category).toBe('missing_permission');
+    expect(refused('x', 'Something else.')).toMatchObject({
+      category: 'stopped_early',
+      basis: { kind: 'ended_early' },
+    });
+  });
+
+  it('a general provider error is set up only when its message says so, otherwise unknown', () => {
+    const of = (message: string) =>
+      classifyRunFailure(ended({ error: { code: 'provider_error', message } }), []);
+    expect(of('Invalid API key.')).toMatchObject({
+      category: 'provider_setup',
+      basis: { kind: 'error_message', code: 'provider_error' },
+    });
+    expect(of('Scripted failure.')).toMatchObject({
+      category: 'unknown',
+      label: 'Unknown cause',
+      basis: { kind: 'unrecognised_error', code: 'provider_error' },
+      what: 'Scripted failure.',
+    });
+  });
+
+  it.each(['constructor', 'toString', '__proto__', ''])(
+    'a malformed code (%j) is unknown and never crashes',
+    (code) => {
+      const failure = classifyRunFailure(ended({ error: { code, message: 'Odd.' } }), []);
+      expect(failure).toMatchObject({ category: 'unknown', label: 'Unknown cause', what: 'Odd.' });
+      expect(failure?.next.length).toBeGreaterThan(0);
+    },
+  );
+
+  it('invents nothing when the record is empty', () => {
+    // Failed with no error at all: not "the employee stopped early".
+    expect(classifyRunFailure(ended({}), [])).toMatchObject({
+      category: 'unknown',
+      basis: { kind: 'nothing_recorded' },
+      what: 'The run is recorded as failed, without an error.',
+      operation: 'Not recorded',
+    });
+    // A known code without words keeps its category and says there are none.
+    expect(
+      classifyRunFailure(ended({ error: { code: 'rate_limited', message: ' ' } }), []),
+    ).toMatchObject({ category: 'rate_limited', what: 'No description was recorded.' });
+  });
+
+  it('names a model call only when the recorded error came from one', () => {
+    const operation = (code: string) =>
+      classifyRunFailure(
+        ended({ error: { code, message: 'x' }, steps: [step({ name: 'list_projects' })] }),
+        [],
+      )?.operation;
+    expect(operation('provider_timeout')).toBe('Model call');
+    for (const code of ['not_permitted', 'record_failed', 'timeout', 'interrupted']) {
+      expect(operation(code)).toBe('After “list_projects”');
+    }
+  });
+
   it('never offers to continue a conversation', () => {
     const failure = classifyRunFailure(
       ended({ origin: 'message', error: { code: 'rate_limited', message: 'Slow down.' } }),

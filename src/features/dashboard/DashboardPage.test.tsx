@@ -23,7 +23,7 @@ beforeEach(async () => {
 
 describe('dashboard', () => {
   it('shows real counts for a fresh workspace', () => {
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     expect(metric('Working')).toBe('0');
     expect(metric('Available')).toBe('5');
     expect(metric('Active projects')).toBe('0');
@@ -37,14 +37,14 @@ describe('dashboard', () => {
   });
 
   it('shows empty states when there are no projects, activity or notifications', () => {
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     expect(within(card('Current projects')).getByText('No projects yet')).toBeInTheDocument();
     expect(within(card('Recent activity')).getByText('No activity yet')).toBeInTheDocument();
     expect(within(card('Notifications')).getByText('No notifications')).toBeInTheDocument();
   });
 
   it('lists the seed team and every department', () => {
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     const team = card('Team');
     for (const name of ['Alex Morgan', 'Sarah Chen', 'Ryan Miller', 'Daniel Kim', 'Emma Wilson']) {
       expect(within(team).getByText(name)).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe('dashboard', () => {
   });
 
   it('updates live as commands change the workspace', () => {
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
 
     // React 19's act() does not return the callback's value, so capture it.
     let designId = '' as Task['id'];
@@ -86,8 +86,10 @@ describe('dashboard', () => {
 
     expect(metric('Active projects')).toBe('0');
     expect(metric('In progress')).toBe('1');
-    expect(metric('Working')).toBe('1');
-    expect(within(card('Team')).getByText('Working')).toBeInTheDocument();
+    // R7.3: a task marked in progress with no AI run is assigned work, not working.
+    expect(metric('Working')).toBe('0');
+    expect(within(card('Team')).getByText('Assigned')).toBeInTheDocument();
+    expect(within(card('Team')).queryByText('Working')).not.toBeInTheDocument();
     expect(within(card('Current projects')).getByText('Website relaunch')).toBeInTheDocument();
     expect(
       within(card('Recent activity')).getByText(/moved from To do to In progress/),
@@ -111,7 +113,7 @@ describe('dashboard', () => {
   });
 
   it('counts blocked work and active projects', () => {
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     act(() => {
       const project = unwrap(commands.createProject(USER_ACTOR, { name: 'Portal' }));
       unwrap(
@@ -132,8 +134,8 @@ describe('dashboard', () => {
     expect(screen.getByText('Needs attention')).toBeInTheDocument();
   });
 
-  it('marks all notifications read from the top bar', () => {
-    renderApp('/');
+  it('marks all notifications read from Needs you (R4: was the top bar)', () => {
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     act(() => {
       const project = unwrap(commands.createProject(USER_ACTOR, { name: 'Portal' }));
       unwrap(
@@ -145,11 +147,15 @@ describe('dashboard', () => {
         }),
       );
     });
-    const bell = screen.getByRole('button', { name: /^Notifications, \d+ unread$/ });
-    fireEvent.click(bell);
+    const tray = screen.getByRole('button', {
+      name: /^Needs you: nothing needs you, \d+ unread updates?$/,
+    });
+    fireEvent.click(tray);
     fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
-    expect(screen.getByText('You are all caught up')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Needs you: nothing needs you' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark all read' })).toBeDisabled();
   });
 });
 
@@ -164,7 +170,7 @@ describe('attention metrics (Phase 1.7)', () => {
         deadline: '2020-01-01',
       }),
     );
-    renderApp('/');
+    renderApp('/dashboard'); // R4: the dashboard moved from /
     expect(metric('Overdue')).toBe('1');
     expect(metric('Unassigned')).toBe('1');
     expect(screen.getByRole('link', { name: /^Overdue: 1\./ })).toHaveAttribute(

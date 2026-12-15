@@ -12,7 +12,11 @@ const KEYS = {
   theme: 'project-hq:theme',
   sidebarCollapsed: 'project-hq:sidebar-collapsed',
   officeIntroSeen: 'project-hq:office-intro-seen',
+  seenFailedRuns: 'project-hq:seen-failed-runs',
 } as const;
+
+/** R4: at most this many "seen" failed runs are remembered (runs keep 300 at most). */
+const SEEN_RUNS_KEPT = 300;
 
 function read(key: string): string | null {
   try {
@@ -67,4 +71,23 @@ export function saveOfficeIntroSeen(): void {
 
 export function prefersReducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * R4: failed runs the founder marked as seen in "Needs you". Only hides them from
+ * that list on this browser; the runs themselves are never changed.
+ */
+export function loadSeenFailedRuns(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(read(KEYS.seenFailedRuns) ?? '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string').slice(-SEEN_RUNS_KEPT)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSeenFailedRuns(ids: readonly string[]): void {
+  write(KEYS.seenFailedRuns, JSON.stringify(ids.slice(-SEEN_RUNS_KEPT)));
 }

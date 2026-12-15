@@ -101,11 +101,11 @@ for (const [theme, width] of [
   ['light', 1440],
 ]) {
   await a.viewport(width);
-  await a.go('/', theme);
+  await a.go('/dashboard', theme); // R4: the dashboard moved from /
   await shoot(`dashboard-${theme}-${String(width)}`);
 }
 await a.viewport(1440);
-await a.go('/');
+await a.go('/dashboard');
 const overdueText = await page.evaluate(
   `[...document.querySelectorAll('a')].find(l => (l.getAttribute('aria-label') ?? '').startsWith('Overdue:'))?.getAttribute('aria-label')`,
 );
@@ -243,7 +243,9 @@ await a.click(
 await sleep(500);
 check(
   'the profile shows the running meeting',
-  (await a.inspector()).includes('In a meeting: Relaunch kick-off'),
+  // R5: the card's status line.
+  (await a.inspector()).includes('In a meeting') &&
+    (await a.inspector()).includes('Relaunch kick-off'),
 );
 await shoot('profile-in-meeting-1440');
 
@@ -277,9 +279,13 @@ await a.openOffice('dark', 1440);
 await a.walkTo(9.5, 4.6);
 await a.tap('KeyE');
 await sleep(700);
+// R5: past meetings and their notes are in the profile (Overview).
+await a.click(`document.querySelector('[data-employee-card] a[aria-label^="Open "]')`);
+await page.waitFor(a.PROFILE);
+await sleep(400);
 check(
   'the participant profile keeps the meeting notes',
-  (await a.inspector()).includes('Hero first, pricing second.'),
+  (await page.evaluate(`${a.PROFILE}.innerText`)).includes('Hero first, pricing second.'),
 );
 await shoot('profile-meeting-notes-1440');
 await a.openOffice('light', 390);
@@ -304,15 +310,17 @@ await a.viewport(390);
 await a.go('/activity');
 await shoot('activity-390');
 
-// ── 7. Notifications lead somewhere ─────────────────────────────────────────
+// ── 7. Notifications lead somewhere (R4: in Needs you, under Updates) ──────────
 await a.viewport(1440);
 await a.go('/');
-await a.click(a.button('Notifications'));
+await a.click(
+  "[...document.querySelectorAll('nav[aria-label=\"Main\"] button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith('Needs you'))",
+);
 await sleep(400);
 await shoot('notifications-1440');
 const unreadBefore = await a.workspace('w.notifications.filter(n => !n.isRead).length');
 await a.click(
-  `[...document.querySelectorAll('li button')].find(b => b.textContent.includes('Open task'))`,
+  `[...document.querySelectorAll('[aria-label="Updates"] li button')].find(b => b.textContent.includes('Open task'))`,
 );
 await sleep(700);
 const unreadAfter = await a.workspace('w.notifications.filter(n => !n.isRead).length');
@@ -340,6 +348,26 @@ await tab2.evaluate(`(async () => {
   commands.createProject(USER_ACTOR, { name: 'Made in tab two' });
 })()`);
 await sleep(1200);
+// Since Phase 2.2 an announced save from another tab is adopted before this tab
+// writes, so tab two's ordinary save no longer causes a conflict (R1 update).
+check(
+  'the first tab catches up with the other tab’s announced save',
+  await a.workspace(`Object.values(w.projects).some((p) => p.name === 'Made in tab two')`),
+);
+// A conflict still happens when a newer copy reaches disk unannounced (a writer
+// that did not broadcast, or a broadcast that was missed): bump the revision directly.
+await page.evaluate(`new Promise((resolve, reject) => {
+  const open = indexedDB.open('project-hq');
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction('workspace', 'readwrite');
+    const store = tx.objectStore('workspace');
+    const get = store.get('current');
+    get.onsuccess = () => store.put({ ...get.result, revision: get.result.revision + 1 });
+    tx.oncomplete = () => { db.close(); resolve(true); };
+    tx.onerror = () => reject(tx.error);
+  };
+})`);
 await a.run(`commands.createProject(me, { name: 'Made in tab one' }); return true;`);
 await sleep(1200);
 const bannerText = await page.evaluate(`document.querySelector('[role=alert]')?.innerText ?? ''`);
@@ -384,7 +412,7 @@ check(
 await shoot('settings-backups-1440');
 
 // ── 9. Keyboard, canvases, other pages ──────────────────────────────────────
-await a.go('/');
+await a.go('/dashboard'); // R4: the dashboard moved from /
 await page.evaluate('document.activeElement?.blur()');
 await a.tap('Tab');
 const firstFocus = await page.evaluate('document.activeElement?.textContent?.trim()');

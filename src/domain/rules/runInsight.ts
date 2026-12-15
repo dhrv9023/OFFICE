@@ -208,7 +208,7 @@ export const FAILURE_LABELS: Readonly<Record<FailureCategory, string>> = {
   cancelled: 'Stopped by you',
   interrupted: 'Interrupted',
   stopped_early: 'Stopped before finishing',
-  unknown: 'Unknown failure',
+  unknown: 'Unknown cause',
 };
 
 /** What a later attempt can do about it. */
@@ -217,9 +217,25 @@ export type RetryAdvice =
   | { readonly kind: 'fix_first'; readonly safe: true; readonly note: string }
   | { readonly kind: 'none'; readonly safe: false; readonly note: string };
 
+/** R7.5: the record a category was read from, so the founder can check it. */
+export type FailureBasis =
+  /** The run's recorded error code maps to the category. */
+  | { readonly kind: 'error_code'; readonly code: string }
+  /** A general provider error, recognised by the wording of its message. */
+  | { readonly kind: 'error_message'; readonly code: string }
+  /** No error was recorded: the last unsuccessful operation shows it. */
+  | { readonly kind: 'step'; readonly name: string; readonly status: RunStep['status'] }
+  /** An error was recorded, but it does not identify a cause. */
+  | { readonly kind: 'unrecognised_error'; readonly code: string }
+  /** The run ended normally, without finishing: no error and no failed operation. */
+  | { readonly kind: 'ended_early' }
+  /** It is recorded as failed, with nothing saying why. */
+  | { readonly kind: 'nothing_recorded' };
+
 export interface RunFailure {
   readonly category: FailureCategory;
   readonly label: string;
+  readonly basis: FailureBasis;
   /** What happened, in a sentence. */
   readonly what: string;
   /** The operation that failed, as recorded (a model call, a tool, an action). */
@@ -268,36 +284,41 @@ function actionOutcomes(run: Run): RunStep[] {
 
 const STALE = /changed after the request|no longer exists|out of date/i;
 
+interface Categorized {
+  readonly category: FailureCategory;
+  readonly step: RunStep | null;
+  readonly basis: FailureBasis;
+}
+
 /** The category, from the run's error, or else from its last unsuccessful operation. */
-function categorize(run: Run): { category: FailureCategory; step: RunStep | null } {
+function categorize(run: Run): Categorized {
   if (run.error) {
-    const mapped = PROVIDER_CODES[run.error.code];
-    if (mapped) return { category: mapped, step: null };
-    if (run.error.code === 'provider_error') {
-      return {
-        category: /key|credential|auth|permission denied/i.test(run.error.message)
-          ? 'provider_setup'
-          : 'unknown',
-        step: null,
-      };
+    const { code, message } = run.error;
+    // Own keys only: a stored code such as "constructor" must not reach Object.prototype (R7.5).
+    const mapped = Object.hasOwn(PROVIDER_CODES, code) ? PROVIDER_CODES[code] : undefined;
+    if (mapped) return { category: mapped, step: null, basis: { kind: 'error_code', code } };
+    if (code === 'provider_error' && /key|credential|auth|permission denied/i.test(message)) {
+      return { category: 'provider_setup', step: null, basis: { kind: 'error_message', code } };
     }
-    return { category: 'unknown', step: null };
+    return { category: 'unknown', step: null, basis: { kind: 'unrecognised_error', code } };
   }
+  const found = (category: FailureCategory, step: RunStep): Categorized => ({
+    category,
+    step,
+    basis: { kind: 'step', name: step.name, status: step.status },
+  });
   const outcomes = actionOutcomes(run);
   const problem = [...outcomes].reverse().find((step) => step.status !== 'succeeded');
   if (problem) {
     switch (problem.status) {
       case 'denied':
-        return { category: 'missing_permission', step: problem };
+        return found('missing_permission', problem);
       case 'rejected':
-        return { category: 'approval_rejected', step: problem };
+        return found('approval_rejected', problem);
       case 'expired':
-        return { category: 'approval_expired', step: problem };
+        return found('approval_expired', problem);
       case 'failed':
-        return {
-          category: STALE.test(problem.outcome) ? 'stale_target' : 'tool_failure',
-          step: problem,
-        };
+        return found(STALE.test(problem.outcome) ? 'stale_target' : 'tool_failure', problem);
       default:
         break;
     }
@@ -305,17 +326,31 @@ function categorize(run: Run): { category: FailureCategory; step: RunStep | null
   const refused = [...run.steps].reverse().find((step) => step.status === 'refused');
   if (refused) {
     if (/^Invalid arguments/i.test(refused.outcome)) {
-      return { category: 'invalid_arguments', step: refused };
+      return found('invalid_arguments', refused);
     }
     if (refused.name === 'submit_plan' || /plan/i.test(refused.outcome)) {
-      return { category: 'invalid_plan', step: refused };
+      return found('invalid_plan', refused);
     }
     if (/not permitted|not allowed|permission|no tool named/i.test(refused.outcome)) {
-      return { category: 'missing_permission', step: refused };
+      return found('missing_permission', refused);
     }
   }
-  return { category: 'stopped_early', step: null };
+  // R7.5: "stopped early" means it ended normally. A run recorded as failed with nothing
+  // saying why (an imported or damaged record) has an unknown cause.
+  if (run.status === 'failed' || run.status === 'timed_out') {
+    return { category: 'unknown', step: null, basis: { kind: 'nothing_recorded' } };
+  }
+  return { category: 'stopped_early', step: null, basis: { kind: 'ended_early' } };
 }
+
+/** The recorded error came from calling the model (other codes are the app's own checks). */
+const MODEL_CALL_CODES: ReadonlySet<string> = new Set([
+  'provider_unavailable',
+  'rate_limited',
+  'provider_timeout',
+  'invalid_response',
+  'provider_error',
+]);
 
 const ADVICE: Readonly<Record<FailureCategory, { retry: RetryAdvice; next: string[] }>> = {
   provider_unavailable: {
@@ -470,7 +505,7 @@ export function classifyRunFailure(
   if (run.status === 'completed' && (run.deliverable?.status ?? 'completed') === 'completed') {
     return null;
   }
-  const { category, step } = categorize(run);
+  const { category, step, basis } = categorize(run);
   const byId = new Map(executions.map((execution) => [execution.id, execution]));
   const succeeded = actionOutcomes(run).flatMap((item) => {
     const executionId = item.executionId;
@@ -489,12 +524,20 @@ export function classifyRunFailure(
   const operation = step
     ? `${step.name}${step.input ? `: ${step.input}` : ''}`
     : run.error
-      ? run.error.code === 'interrupted' || run.error.code === 'cancelled'
-        ? `After ${lastModelStep ? `“${lastModelStep.name}”` : 'starting'}`
-        : 'Model call'
-      : 'The employee’s final reply';
+      ? MODEL_CALL_CODES.has(run.error.code)
+        ? 'Model call'
+        : `After ${lastModelStep ? `“${lastModelStep.name}”` : 'starting'}`
+      : basis.kind === 'nothing_recorded'
+        ? 'Not recorded'
+        : 'The employee’s final reply';
+  // Recorded words, or a plain statement that there are none: never a made-up reason.
+  const recorded = run.error ? run.error.message : step?.outcome;
   const what =
-    run.error?.message ?? step?.outcome ?? 'The employee stopped before its plan was finished.';
+    recorded === undefined
+      ? basis.kind === 'nothing_recorded'
+        ? 'The run is recorded as failed, without an error.'
+        : 'The employee stopped before its plan was finished.'
+      : recorded.trim() || 'No description was recorded.';
   const retry: RetryAdvice =
     run.origin !== 'instruction'
       ? { kind: 'none', safe: false, note: 'Only assignments can be continued.' }
@@ -502,6 +545,7 @@ export function classifyRunFailure(
   return {
     category,
     label: FAILURE_LABELS[category],
+    basis,
     what,
     operation,
     succeeded,

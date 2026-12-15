@@ -1,9 +1,8 @@
-import { ArrowLeft, Play, Settings2, ShieldCheck } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useId, useState, type SyntheticEvent } from 'react';
 import { agentRuntime } from '@/app/agentRuntime';
-import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
-import { Button, IconButton } from '@/components/Button';
+import { Button } from '@/components/Button';
 import { Textarea } from '@/components/Field';
 import { toast } from '@/components/toast/toastStore';
 import { ACTIVE_RUN_STATUSES, RUN_LIMITS } from '@/domain/types';
@@ -22,19 +21,19 @@ const HISTORY = 6;
  * Give an AI employee an instruction and watch the real run: its state, each
  * tool it used, what it proposed and what the company confirmed. Nothing here is
  * simulated; every line comes from the durable run record.
+ *
+ * R5: the "Instruct" part of the profile's Work tab. No header or back bar of its
+ * own; what is missing is explained once, in the profile's readiness block.
  */
 export function AgentRunPanel({
   member,
-  onBack,
-  onManageAccess,
-  onConfigure,
+  onShowReadiness,
 }: {
   member: EmployeeSummary;
-  onBack: () => void;
-  onManageAccess: () => void;
-  onConfigure: () => void;
+  /** Takes the founder to the readiness block (what is missing, and how to fix it). */
+  onShowReadiness: () => void;
 }) {
-  const { employee, department } = member;
+  const { employee } = member;
   const workspace = useWorkspace((state) => state);
   const runs = useRuns((all) => all);
   const { state: service } = useProviderStatus();
@@ -74,44 +73,16 @@ export function AgentRunPanel({
 
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
-        <IconButton icon={ArrowLeft} label={`Back to ${employee.name}`} onClick={onBack} />
-        <span className="text-sm text-muted">Work with AI</span>
-      </div>
-      <Section>
-        <div className="flex items-center gap-3">
-          <Avatar avatarId={employee.avatarId} color={department?.color} size="lg" />
-          <div className="min-w-0">
-            <h2 id="inspector-title" className="text-base font-semibold break-words">
-              {employee.name}
-            </h2>
-            <p className="text-sm text-muted">{employee.role}</p>
-          </div>
-        </div>
-      </Section>
-
-      <Section title="Instruction">
+      <Section title="Instruct">
         {!readiness.ready || keyMissing || service.kind === 'unreachable' ? (
           <div
             role="note"
             className="mb-3 rounded-lg border border-dashed border-line bg-surface-raised p-3 text-sm"
           >
             <p className="font-medium">{employee.name} cannot run yet</p>
-            <ul className="mt-1 list-disc pl-4 text-muted">
-              {readiness.issues.map((issue) => (
-                <li key={issue.text}>{issue.text}</li>
-              ))}
-              {service.kind === 'unreachable' ? <li>{service.message}</li> : null}
-              {keyMissing ? <li>No Gemini API key is configured.</li> : null}
-            </ul>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" icon={ShieldCheck} onClick={onManageAccess}>
-                Access
-              </Button>
-              <Button size="sm" icon={Settings2} onClick={onConfigure}>
-                AI configuration
-              </Button>
-            </div>
+            <Button size="sm" className="mt-2 pointer-coarse:min-h-11" onClick={onShowReadiness}>
+              See what is missing
+            </Button>
           </div>
         ) : null}
         <form id={formId} onSubmit={start} className="flex flex-col gap-2">
@@ -136,15 +107,6 @@ export function AgentRunPanel({
               Start
             </Button>
             {live ? <Badge tone="warning">One run at a time</Badge> : null}
-            {readiness.ready ? (
-              <button
-                type="button"
-                className="ml-auto rounded-sm text-xs font-medium text-accent-strong hover:underline"
-                onClick={onConfigure}
-              >
-                AI configuration
-              </button>
-            ) : null}
           </div>
           <p className="text-xs text-muted">
             Everything they propose is checked against their access; some actions wait for your

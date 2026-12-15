@@ -53,7 +53,7 @@ export function Tabs<Id extends string>({ label, tabs, value, onChange }: TabsPr
         role="tablist"
         aria-label={label}
         onKeyDown={onKeyDown}
-        className="flex gap-6 overflow-x-auto border-b border-line"
+        className="flex gap-6 overflow-x-auto overflow-y-hidden border-b border-line"
       >
         {tabs.map((tab, index) => {
           const selected = index === activeIndex;
@@ -73,7 +73,7 @@ export function Tabs<Id extends string>({ label, tabs, value, onChange }: TabsPr
                 onChange(tab.id);
               }}
               className={cn(
-                '-mb-px border-b-2 px-0.5 pt-1 pb-3 text-sm font-medium whitespace-nowrap transition-colors',
+                '-mb-px border-b-2 px-0.5 pt-1 pb-3 text-sm font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11',
                 selected
                   ? 'border-content text-content'
                   : 'border-transparent text-muted hover:text-content',

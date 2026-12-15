@@ -16,7 +16,7 @@ await page.send('Page.navigate', { url: `${origin}/` });
 await sleep(1500);
 
 const ROUTES = [
-  ['dashboard', '/'],
+  ['dashboard', '/dashboard'], // R4: the dashboard moved from /
   ['office', '/office'],
   ['projects', '/projects'],
   ['employees', '/employees'],

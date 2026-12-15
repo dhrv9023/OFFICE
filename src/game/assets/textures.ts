@@ -364,3 +364,39 @@ export function ringTexture(scene: Phaser.Scene): string {
   }
   return 'ring';
 }
+
+/**
+ * R7.2: a failed run that still needs the founder (unresolved, not yet seen): a
+ * red cross. Shape and colour both differ from "blocked" (an orange "!").
+ */
+export function failedBubbleTexture(scene: Phaser.Scene): string {
+  const b = new PixelBuffer(15, 14);
+  b.rect(1, 1, 13, 9, '#ffffff');
+  b.rect(4, 10, 3, 2, '#ffffff');
+  b.rect(4, 12, 1, 1, '#ffffff');
+  for (let i = 0; i < 5; i++) {
+    b.rect(5 + i, 3 + i, 1, 1, '#dc2626');
+    b.rect(6 + i, 3 + i, 1, 1, '#dc2626');
+    b.rect(9 - i, 3 + i, 1, 1, '#dc2626');
+    b.rect(10 - i, 3 + i, 1, 1, '#dc2626');
+  }
+  b.outline('#1a1d2b');
+  return iconTexture(scene, 'bubble.failed', b);
+}
+
+/**
+ * R7.2: assigned work with no AI run executing: a small clipboard, in quiet
+ * slate (not an error colour, and nothing that suggests thinking or typing).
+ */
+export function assignedBubbleTexture(scene: Phaser.Scene): string {
+  const b = new PixelBuffer(15, 14);
+  b.rect(1, 1, 13, 9, '#ffffff');
+  b.rect(4, 10, 3, 2, '#ffffff');
+  b.rect(4, 12, 1, 1, '#ffffff');
+  b.rect(5, 3, 5, 6, '#475569');
+  b.rect(6, 4, 3, 1, '#e2e8f0');
+  b.rect(6, 6, 3, 1, '#e2e8f0');
+  b.rect(6, 2, 3, 2, '#94a3b8');
+  b.outline('#1a1d2b');
+  return iconTexture(scene, 'bubble.assigned', b);
+}

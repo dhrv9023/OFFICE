@@ -128,15 +128,14 @@ const waitRun = (predicate, timeout = 15000) =>
     `(() => { const w = window.__phqRuns?.(); return w && (${predicate})(w); })()`,
     timeout,
   );
-const inspector = `document.querySelector('aside[aria-label="Office inspector"]')`;
+// R5: Instruct, Talk and Configure moved from inspector panels into the profile's tabs.
+const inspector = a.PROFILE;
+const TAB = { Instruct: 'Work', Talk: 'Talk', Configure: 'Settings' };
 const openAlex = async (button) => {
   await a.go('/office');
   await sleep(1500);
-  await a.click(
-    `[...document.querySelectorAll('aside button')].find(b => b.textContent.includes('Alex Morgan'))`,
-  );
-  await sleep(500);
-  await a.click(a.button(button, inspector));
+  await a.openProfile('Alex Morgan', TAB[button]);
+  if (button === 'Configure') await a.click(a.button('Configure AI', inspector));
   await sleep(700);
 };
 const installProbe = () =>

@@ -3,6 +3,7 @@ import { useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './Button';
 import { cn } from './cn';
+import { ModalNotice } from './ModalNotice';
 import { useModalFocus } from './overlay';
 
 interface DialogProps {
@@ -64,6 +65,10 @@ export function Dialog({
           { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl' }[size],
         )}
       >
+        <ModalNotice
+          kind={role === 'alertdialog' ? 'confirmation' : 'dialog'}
+          requestClose={dismissible ? onClose : null}
+        />
         <div className="flex items-start justify-between gap-4 px-6 pt-6">
           <div className="min-w-0">
             <h2 id={titleId} className="text-lg font-semibold tracking-[-0.012em]">

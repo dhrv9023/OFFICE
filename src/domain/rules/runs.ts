@@ -18,6 +18,7 @@ import {
   WORKSPACE_SETTINGS_LIMITS,
   type WorkspaceSettings,
 } from '../types/settings';
+import type { ApprovalRequest, ApprovalStatus } from '../types/access';
 import type { WorkspaceState } from '../types/workspace';
 
 /*
@@ -220,4 +221,63 @@ export function approvalExpiry(createdAt: string, settings: WorkspaceSettings): 
 
 export function isExpired(expiresAt: string, now: string): boolean {
   return Date.parse(now) >= Date.parse(expiresAt);
+}
+
+/**
+ * R7.7: what a request counts as at `now`. Past `expiresAt` nobody can decide it any
+ * more (the commands refuse), so it counts as expired even before the minute sweep
+ * records that. Every screen that says "waiting for you" asks this, and nothing else.
+ */
+export function approvalStatusAt(
+  approval: Pick<ApprovalRequest, 'status' | 'expiresAt'>,
+  now: string,
+): ApprovalStatus {
+  return approval.status === 'pending' && isExpired(approval.expiresAt, now)
+    ? 'expired'
+    : approval.status;
+}
+
+/** Whether the founder can still decide this request. */
+export const awaitsDecision = (
+  approval: Pick<ApprovalRequest, 'status' | 'expiresAt'>,
+  now: string,
+): boolean => approvalStatusAt(approval, now) === 'pending';
+
+/**
+ * A run recorded as waiting whose requests have all gone, at least one by expiry: it
+ * is about to be ended, and there is nothing left for the founder to decide.
+ */
+export function waitsOnExpired(
+  run: Pick<Run, 'status' | 'pendingExecutionIds'>,
+  approvals: readonly Pick<ApprovalRequest, 'status' | 'expiresAt' | 'executionId'>[],
+  now: string,
+): boolean {
+  if (run.status !== 'waiting_for_approval') return false;
+  const own = approvals
+    .filter((approval) => run.pendingExecutionIds.includes(approval.executionId))
+    .map((approval) => approvalStatusAt(approval, now));
+  return own.includes('expired') && !own.includes('pending');
+}
+
+/**
+ * Whether an assignment can be continued (Phase 2.6): it ended without
+ * finishing. A run still waiting for the founder is not ended.
+ */
+export function continuable(run: Run): { ok: true } | { ok: false; reason: string } {
+  if (!isTerminalRunStatus(run.status)) {
+    return { ok: false, reason: 'The run has not ended yet. Stop it first, or wait for it.' };
+  }
+  if (run.origin !== 'instruction') {
+    return {
+      ok: false,
+      reason: 'Only assignments can be continued. Reply in Talk, or retry the failed action.',
+    };
+  }
+  const finished =
+    run.status === 'completed' &&
+    (run.deliverable === null || run.deliverable.status === 'completed');
+  if (finished) {
+    return { ok: false, reason: 'The assignment finished; there is nothing to continue.' };
+  }
+  return { ok: true };
 }

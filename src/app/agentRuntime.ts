@@ -1,10 +1,11 @@
 import { commands, gatewayFor, readerFor, runRecorder } from '@/commands';
+import { err } from '@/domain/result';
 import { SYSTEM_ACTOR } from '@/domain/types';
 import { createGeminiProvider } from '@/providers/gemini';
 import { createOpenAiCompatibleProvider } from '@/providers/openaiCompatible';
 import { createMutableProviderRegistry } from '@/runtime/provider';
 import { providerService } from '@/services/providerService';
-import { agentCoordination, startTabSync } from './agentCoordination';
+import { agentCoordination, pageLostRunLock, startTabSync } from './agentCoordination';
 import { createAgentRuntime } from '@/runtime/runtime';
 import { systemClock } from '@/services/clock';
 import { getAppStatus } from '@/stores/appStatus';
@@ -40,7 +41,18 @@ export const agentRuntime = createAgentRuntime({
   readerFor,
   configFor: (employeeId) => getWorkspace().agentConfigs[employeeId],
   providers,
-  runs: runRecorder,
+  // Issue #24: a page that gave up its run lock records nothing more about runs.
+  runs: {
+    ...runRecorder,
+    record: (run) =>
+      pageLostRunLock()
+        ? err({
+            code: 'workspace_unavailable',
+            message:
+              'This page was put away while it was working; another tab may have taken over.',
+          })
+        : runRecorder.record(run),
+  },
   // Decisions arrive as workspace changes; runs another tab wrote arrive as run
   // changes (Phase 2.3: their own store). Either can need a resume or a watcher.
   onWorkspaceChange: (listener) => {

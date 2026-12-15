@@ -63,3 +63,25 @@ export function stepZoom(current: number, delta: -1 | 1): Zoom {
   const from = index === -1 ? ZOOM_LEVELS.length - 1 : index;
   return ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, Math.max(0, from + delta))] ?? 2;
 }
+
+/**
+ * R3: the camera scroll that keeps the world point under screen point (`x`, `y`)
+ * in place when zooming from `from` to `to`. Phaser zooms about the view's centre:
+ * the world point under screen x is `scrollX + w/2 + (x − w/2) / zoom`.
+ */
+export function scrollForZoomAt(
+  scroll: { readonly x: number; readonly y: number },
+  view: { readonly width: number; readonly height: number },
+  point: { readonly x: number; readonly y: number },
+  from: number,
+  to: number,
+): { x: number; y: number } {
+  const halfW = view.width / 2;
+  const halfH = view.height / 2;
+  const worldX = scroll.x + halfW + (point.x - halfW) / from;
+  const worldY = scroll.y + halfH + (point.y - halfH) / from;
+  return {
+    x: worldX - halfW - (point.x - halfW) / to,
+    y: worldY - halfH - (point.y - halfH) / to,
+  };
+}

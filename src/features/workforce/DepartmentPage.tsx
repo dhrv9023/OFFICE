@@ -20,12 +20,15 @@ import {
   type AssignmentStatus,
   type WorkloadState,
 } from '@/domain/rules/coordination';
+import { awaitsDecision } from '@/domain/rules/runs';
 import { isTerminalStatus, USER_ACTOR, type Department } from '@/domain/types';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { todayIso } from '@/features/common/presentation';
 import { EntityRef } from '@/features/runs/EntityRef';
 import { useRuns } from '@/stores/runs';
 import { useWorkspace } from '@/stores/workspace';
-import { ASSIGNMENT_STATUS, WORKLOAD } from './presentation';
+import { useAssignmentShown } from './assignmentShown';
+import { WORKLOAD } from './presentation';
 
 const GROUPS: { title: string; statuses: AssignmentStatus[] }[] = [
   { title: 'Active', statuses: ['running', 'waiting_for_approval'] },
@@ -47,6 +50,8 @@ export function DepartmentPage() {
   const [editing, setEditing] = useState(false);
   const department = workspace.departments[departmentId as DepartmentId];
   const today = todayIso();
+  const now = useApprovalNow();
+  const assignmentShown = useAssignmentShown();
   if (!department) {
     return (
       <Page title="Department">
@@ -62,7 +67,7 @@ export function DepartmentPage() {
     .filter((employee) => employee.departmentId === department.id)
     .map((employee) => ({
       employee,
-      workload: deriveWorkload(employee.id, workspace, runs, today),
+      workload: deriveWorkload(employee.id, workspace, runs, today, now),
     }));
   const memberIds = new Set<EmployeeId>(members.map(({ employee }) => employee.id));
   const lead = department.leadId ? workspace.employees[department.leadId] : undefined;
@@ -84,7 +89,7 @@ export function DepartmentPage() {
   const blocked = open.filter((task) => task.status === 'blocked');
   const overdue = open.filter((task) => task.deadline !== null && task.deadline < today);
   const approvals = workspace.approvals.filter(
-    (approval) => approval.status === 'pending' && memberIds.has(approval.requesterId),
+    (approval) => awaitsDecision(approval, now) && memberIds.has(approval.requesterId),
   );
   const activity = workspace.activity
     .filter((event) => event.employeeId !== null && memberIds.has(event.employeeId))
@@ -192,13 +197,13 @@ export function DepartmentPage() {
                       {group.title} · {items.length}
                     </h3>
                     <ul className="mt-2 flex flex-col gap-1.5">
-                      {items.map(({ plan, assignment, status }) => (
+                      {items.map(({ plan, assignment }) => (
                         <li
                           key={`${plan.id}:${assignment.id}`}
                           className="flex flex-wrap items-center gap-1.5"
                         >
-                          <Badge tone={ASSIGNMENT_STATUS[status].tone}>
-                            {ASSIGNMENT_STATUS[status].label}
+                          <Badge tone={assignmentShown(plan, assignment).tone}>
+                            {assignmentShown(plan, assignment).label}
                           </Badge>
                           <Link
                             to={`${ROUTES.workforce}/plans/${plan.id}`}

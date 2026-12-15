@@ -167,8 +167,6 @@ describe('dashboard selectors', () => {
     move(d.id, 'cancelled');
 
     expect(selectDashboardMetrics(h.state(), '2026-12-01')).toEqual({
-      peopleWorking: 1,
-      peopleAvailable: 3,
       tasksOverdue: 0,
       tasksUnassigned: 0,
       meetingsOpen: 0,

@@ -5,18 +5,23 @@ import { agentRuntime } from '@/app/agentRuntime';
 import { ROUTES } from '@/app/navigation';
 import { Badge } from '@/components/Badge';
 import { Button } from '@/components/Button';
-import { cn } from '@/components/cn';
 import { RelativeTime } from '@/components/time';
 import { toast } from '@/components/toast/toastStore';
+import type { ExecutionId } from '@/domain/ids';
+import { waitsOnExpired } from '@/domain/rules/runs';
 import { isTerminalRunStatus, type Run } from '@/domain/types';
-import { DeliverableView } from './DeliverableView';
+import { useApprovalNow } from '@/features/common/approvalNow';
+import { useActionRetries, useOnce, useRetryAction } from '@/features/runs/recoveryActions';
+import { RunReport } from '@/features/runs/RunReport';
+import { useWorkspace } from '@/stores/workspace';
 import { PlanView } from './PlanView';
 import {
   formatDuration,
   formatTokens,
+  REQUEST_EXPIRED,
   RUN_STATUS,
   STEP_KIND,
-  STEP_STATUS,
+  stepShown,
   toolLabel,
 } from './runPresentation';
 
@@ -35,7 +40,11 @@ export function RunCard({
   compact?: boolean;
 }) {
   const [expanded, setExpanded] = useState(!compact);
-  const status = RUN_STATUS[run.status];
+  const approvals = useWorkspace((state) => state.approvals);
+  const now = useApprovalNow();
+  const { busy: stopping, start: stopOnce } = useOnce();
+  const expired = waitsOnExpired(run, approvals, now);
+  const status = expired ? REQUEST_EXPIRED : RUN_STATUS[run.status];
   const ended = isTerminalRunStatus(run.status);
   // Each action counted once, by its latest recorded outcome: steps are
   // append-only, so an approved action's "waiting" step is followed by the
@@ -51,7 +60,8 @@ export function RunCard({
   const elsewhere =
     run.status !== 'waiting_for_approval' && !ended && !agentRuntime.isExecutingHere(run.id);
   const cancel = () => {
-    void agentRuntime.cancel(run.id).then((result) => {
+    stopOnce(async () => {
+      const result = await agentRuntime.cancel(run.id);
       if (!result.ok) toast.error('Could not stop the run', result.error.message);
       else if (result.forwarded) {
         toast.info(
@@ -59,17 +69,6 @@ export function RunCard({
           'The tab running it will stop it; this view updates when it does.',
         );
       } else toast.success('Run stopped', 'Anything already submitted keeps its recorded outcome.');
-    });
-  };
-  const retry = (executionId: NonNullable<Run['steps'][number]['executionId']>) => {
-    void agentRuntime.retryAction(run.id, executionId).then((result) => {
-      if (!result.ok) toast.error('Not retried', result.error.message);
-      else if (result.repeated) {
-        toast.info(
-          'Already retried',
-          'This action has a retry run already; it will not run twice.',
-        );
-      } else toast.success('Retry submitted', 'It went through the same checks as before.');
     });
   };
 
@@ -119,7 +118,7 @@ export function RunCard({
         </p>
       ) : null}
 
-      {run.plan ? <PlanView plan={run.plan} /> : null}
+      {run.plan ? <PlanView plan={run.plan} requestExpired={expired} /> : null}
 
       {compact ? (
         <button
@@ -143,8 +142,8 @@ export function RunCard({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-muted">{STEP_KIND[step.kind]}</span>
                 <span className="text-xs font-medium">{toolLabel(step.name)}</span>
-                <Badge tone={STEP_STATUS[step.status].tone} className="ml-auto">
-                  {STEP_STATUS[step.status].label}
+                <Badge tone={stepShown(run, step, expired).tone} className="ml-auto">
+                  {stepShown(run, step, expired).label}
                 </Badge>
               </div>
               {step.input ? (
@@ -160,15 +159,7 @@ export function RunCard({
                     Execution record
                   </Link>
                   {ended && step.kind === 'action' && step.status === 'failed' ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-sm font-medium text-accent-strong hover:underline"
-                      onClick={() => {
-                        if (step.executionId) retry(step.executionId);
-                      }}
-                    >
-                      <RotateCcw className="size-3" aria-hidden="true" /> Retry
-                    </button>
+                    <StepRetry run={run} executionId={step.executionId} />
                   ) : null}
                 </div>
               ) : null}
@@ -177,22 +168,38 @@ export function RunCard({
         </ol>
       ) : null}
 
-      {run.deliverable ? (
-        <DeliverableView deliverable={run.deliverable} />
-      ) : run.result ? (
-        <div className={cn('mt-3 rounded-md border border-line bg-surface-raised p-2.5')}>
-          <p className="text-xs font-medium text-muted">
-            Their report (their words — check the confirmed steps above)
-          </p>
-          <p className="mt-1 text-sm whitespace-pre-wrap break-words">{run.result}</p>
-        </div>
-      ) : null}
+      {run.deliverable || run.result ? <RunReport run={run} variant="card" /> : null}
 
       {!ended ? (
-        <Button size="sm" icon={Square} className="mt-3" onClick={cancel}>
+        <Button size="sm" icon={Square} className="mt-3" onClick={cancel} disabled={stopping}>
           {run.status === 'waiting_for_approval' ? 'Cancel and withdraw' : 'Stop'}
         </Button>
       ) : null}
     </article>
+  );
+}
+
+/**
+ * Retry of one failed action, offered exactly when the run's own page offers it (R7.7).
+ * Nothing is shown for work that is settled: there is nothing left to retry it for.
+ */
+function StepRetry({ run, executionId }: { run: Run; executionId: ExecutionId }) {
+  const retry = useActionRetries(run).find((item) => item.executionId === executionId);
+  const { busy, retryAction } = useRetryAction(run);
+  if (!retry) return null;
+  if (retry.unavailable) {
+    return <span className="text-muted">Retry is not available. {retry.unavailable}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 rounded-sm font-medium text-accent-strong hover:underline disabled:opacity-50"
+      disabled={busy}
+      onClick={() => {
+        retryAction(executionId);
+      }}
+    >
+      <RotateCcw className="size-3" aria-hidden="true" /> Retry
+    </button>
   );
 }

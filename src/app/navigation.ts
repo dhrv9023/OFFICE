@@ -15,8 +15,13 @@ import {
 
 /** Single source for route paths, used by the router, navigation and links. */
 export const ROUTES = {
-  dashboard: '/',
+  /** R4: the office is the home screen. */
+  home: '/',
+  /** R4: the dashboard moved from `/` (Work → Dashboard). */
+  dashboard: '/dashboard',
   office: '/office',
+  /** R6: the five-step delegation workflow (a side sheet beside the office). */
+  newWork: '/work/new',
   projects: '/projects',
   employees: '/employees',
   tasks: '/tasks',
@@ -27,6 +32,12 @@ export const ROUTES = {
   activity: '/activity',
   settings: '/settings',
 } as const;
+
+/** R5: an employee's profile (a side sheet) and its four tabs. */
+export const PROFILE_TABS = ['overview', 'work', 'talk', 'settings'] as const;
+export type ProfileTab = (typeof PROFILE_TABS)[number];
+export const employeeProfilePath = (employeeId: string, tab: ProfileTab = 'overview'): string =>
+  `${ROUTES.employees}/${employeeId}${tab === 'overview' ? '' : `?tab=${tab}`}`;
 
 export interface NavItem {
   readonly path: string;

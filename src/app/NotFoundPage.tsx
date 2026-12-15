@@ -13,10 +13,10 @@ export function NotFoundPage() {
         description="The address doesn't match anything in Project HQ."
         action={
           <Link
-            to={ROUTES.dashboard}
+            to={ROUTES.office}
             className="text-sm font-medium text-accent-strong hover:underline"
           >
-            Back to the dashboard
+            Back to the office
           </Link>
         }
       />

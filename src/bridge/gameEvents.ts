@@ -1,6 +1,7 @@
 import type { DeskId, EmployeeId, RoomId } from '@/domain/ids';
 import type { FurnitureInteraction, TileCoord } from '@/domain/types';
 import type { EventBus } from './eventBus';
+import type { MarkerSnapshot } from './markerGeometry';
 
 /**
  * What the founder interacted with. Identifies the thing only; the application
@@ -40,6 +41,21 @@ export interface GameEvents {
   };
   /** The camera zoom changed (keys or buttons). */
   'camera.zoom': { zoom: number };
+  /**
+   * R3: whether the camera follows the founder. False once the user drags, zooms at
+   * a point or jumps to an employee; true again on recenter or when the founder walks.
+   */
+  'camera.follow': { following: boolean };
+  /**
+   * R7.4: the view model the scene shows has passed its `validUntil`. Sent once
+   * per view; the application derives a new one.
+   */
+  'view.expired': { validUntil: number };
+  /**
+   * R7.4: where the markers of the people asked for (`trackMarkers`) are drawn now.
+   * Only when that changed, and at most ten times a second while the camera moves.
+   */
+  'markers.moved': MarkerSnapshot;
 }
 
 export type GameEventBus = EventBus<GameEvents>;

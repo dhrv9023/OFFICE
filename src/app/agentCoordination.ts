@@ -5,6 +5,7 @@ import {
   type RunCoordination,
 } from '@/runtime/coordination';
 import { tabChannel } from '@/services/tabChannel';
+import { createPausableLocks } from './pausableLocks';
 
 /*
  * Browser implementation of run coordination (Phase 2.2).
@@ -35,44 +36,39 @@ const persisted = async () => {
   return workspaceLifecycle.isPersisted();
 };
 
-const isAbort = (error: unknown) =>
-  error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError');
+let lostRunLock = () => false;
+/**
+ * Whether this page was put away while holding a run lock (issue #24). Until it is
+ * reloaded it may not record anything about a run: it no longer owns one.
+ */
+export const pageLostRunLock = (): boolean => lostRunLock();
 
 function webLocksCoordination(manager: LockManager): RunCoordination {
+  // R1.1: requests are withdrawn while this page is cached or frozen, so a frozen
+  // page can never be granted (and then hold forever) an employee's lock.
+  const pausable = createPausableLocks(
+    manager,
+    typeof window === 'undefined' ? [] : [window, document],
+    (error) => {
+      console.warn('Run watcher failed', error);
+    },
+    // Issue #24: this page came back after giving up a run lock it held. Another tab may
+    // have moved that run on, so start again from what is saved. A reload is a new page
+    // that has lost nothing, so this cannot repeat.
+    () => {
+      window.location.reload();
+    },
+  );
+  lostRunLock = () => pausable.lost();
   return {
-    async tryExclusive<T>(
-      employeeId: string,
-      fn: () => Promise<T>,
-      waitMs = 0,
-    ): Promise<Exclusive<T>> {
-      const name = `${PREFIX}${employeeId}`;
-      if (waitMs <= 0) {
-        return manager.request(name, { ifAvailable: true }, async (lock) =>
-          lock ? { acquired: true as const, value: await fn() } : { acquired: false as const },
-        );
-      }
-      try {
-        return await manager.request(name, { signal: AbortSignal.timeout(waitMs) }, async () => ({
-          acquired: true as const,
-          value: await fn(),
-        }));
-      } catch (error) {
-        if (isAbort(error)) return { acquired: false };
-        throw error;
-      }
+    tryExclusive<T>(employeeId: string, fn: () => Promise<T>, waitMs = 0): Promise<Exclusive<T>> {
+      return pausable.tryExclusive(`${PREFIX}${employeeId}`, fn, waitMs);
     },
     whenFree(employeeId, fn) {
-      const controller = new AbortController();
-      manager
-        .request(`${PREFIX}${employeeId}`, { signal: controller.signal }, fn)
-        .catch((error: unknown) => {
-          if (!isAbort(error)) console.warn('Run watcher failed', error);
-        });
-      return () => {
-        controller.abort();
-      };
+      return pausable.whenFree(`${PREFIX}${employeeId}`, fn);
     },
-    sync,
+    // Work that was under way when the page was put away stops here.
+    sync: async (employeeId) => (await sync(employeeId)) && !pausable.lost(),
     persisted,
     requestCancel(runId) {
       tabChannel.post({ type: 'cancel', runId });

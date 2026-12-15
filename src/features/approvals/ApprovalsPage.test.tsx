@@ -58,7 +58,10 @@ describe('approvals page (Phase 1.8)', () => {
   it('shows a pending request in full and applies it only when approved', () => {
     requestDelete();
     renderApp('/approvals');
-    expect(screen.getByRole('link', { name: /Approvals/ })).toHaveTextContent('1');
+    // R4: the pending count is on "Needs you" (was the sidebar's Approvals badge).
+    expect(screen.getByRole('button', { name: /^Needs you: 1 item needs you/ })).toHaveTextContent(
+      '1',
+    );
     const card = screen.getByText('Delete task "Old moodboard"').closest('div[class*="rounded"]');
     expect(card).not.toBeNull();
     expect(screen.getByText('Superseded by the new brand.')).toBeInTheDocument();
@@ -131,10 +134,10 @@ describe('approvals page (Phase 1.8)', () => {
     expect(screen.getByText('2 of 3 match')).toBeInTheDocument();
   });
 
-  it('opens the approvals page from the notification', () => {
+  it('opens the approvals page from the notification (R4: under Needs you, Updates)', () => {
     requestDelete();
     const { router } = renderApp('/');
-    fireEvent.click(screen.getByRole('button', { name: /^Notifications/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you/ }));
     fireEvent.click(screen.getByRole('button', { name: /Alex Morgan asks to delete task/ }));
     expect(router.state.location.pathname).toBe('/approvals');
   });

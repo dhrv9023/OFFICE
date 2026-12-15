@@ -20,6 +20,7 @@ import { Button, IconButton } from '@/components/Button';
 import { cn } from '@/components/cn';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
+import { ModalNotice } from '@/components/ModalNotice';
 import { useModalFocus } from '@/components/overlay';
 import { RelativeTime } from '@/components/time';
 import type { TaskId } from '@/domain/ids';
@@ -39,6 +40,7 @@ import { useWorkspace } from '@/stores/workspace';
 import { AssignTaskDialog } from './AssignTaskDialog';
 import { TaskFormDialog } from './TaskFormDialog';
 import { taskLockReason } from './taskMoves';
+import { TaskReports } from './TaskReports';
 import { TaskStatusMenu } from './TaskStatusMenu';
 import { useTaskLink } from './taskLink';
 
@@ -64,6 +66,7 @@ export function TaskDetailsDrawer() {
         tabIndex={-1}
         className="relative flex h-full w-full max-w-xl animate-pop-in flex-col border-l border-line bg-popover shadow-overlay focus:outline-none"
       >
+        <ModalNotice kind="drawer" requestClose={close} />
         <TaskDetails taskId={openTaskId} onOpenTask={open} onClose={close} />
       </div>
     </div>,
@@ -227,6 +230,8 @@ function TaskDetails({
         </Section>
 
         <Dependencies task={task} workspace={workspace} onOpenTask={onOpenTask} />
+
+        <TaskReports taskId={task.id} />
 
         <History task={task} workspace={workspace} />
       </div>

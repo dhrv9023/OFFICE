@@ -3,13 +3,16 @@ import { ROUTES } from '@/app/navigation';
 import { Badge } from '@/components/Badge';
 import { RelativeTime } from '@/components/time';
 import { describeRunActivity, runBudget, type BudgetLine } from '@/domain/rules/runInsight';
+import { waitsOnExpired } from '@/domain/rules/runs';
 import type { Run } from '@/domain/types';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { useWorkspace } from '@/stores/workspace';
 import {
   formatDuration,
   formatTokens,
+  REQUEST_EXPIRED,
   RUN_PHASE,
-  STEP_STATUS,
+  stepShown,
   toolLabel,
 } from '@/features/agents/runPresentation';
 
@@ -22,9 +25,11 @@ import {
 export function RunActivity({ run }: { run: Run }) {
   const config = useWorkspace((state) => state.agentConfigs[run.employeeId]);
   const activity = describeRunActivity(run);
-  const phase = RUN_PHASE[activity.phase];
+  const approvals = useWorkspace((state) => state.approvals);
+  const expired = waitsOnExpired(run, approvals, useApprovalNow());
+  const phase = expired ? REQUEST_EXPIRED : RUN_PHASE[activity.phase];
   const budget = runBudget(run, config);
-  const last = activity.lastOperation;
+  const last = run.steps.at(-1);
   return (
     <section aria-label="Current activity" className="flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -67,7 +72,8 @@ export function RunActivity({ run }: { run: Run }) {
             <>
               {toolLabel(last.name)}{' '}
               <span className="text-muted">
-                · {STEP_STATUS[last.status].label.toLowerCase()} · <RelativeTime iso={last.at} />
+                · {stepShown(run, last, expired).label.toLowerCase()} ·{' '}
+                <RelativeTime iso={last.at} />
               </span>
             </>
           ) : (
@@ -75,11 +81,13 @@ export function RunActivity({ run }: { run: Run }) {
           )}
         </Fact>
         <Fact label="Waiting for">
-          {activity.waitingReason ??
-            (activity.live
-              ? 'The model’s next reply (nothing else is pending)'
-              : 'Nothing: the run has ended')}
-          {run.pendingExecutionIds.length > 0 ? (
+          {expired
+            ? 'Nothing from you: the request expired, and the run is about to end.'
+            : (activity.waitingReason ??
+              (activity.live
+                ? 'The model’s next reply (nothing else is pending)'
+                : 'Nothing: the run has ended'))}
+          {run.pendingExecutionIds.length > 0 && !expired ? (
             <>
               {' '}
               <Link

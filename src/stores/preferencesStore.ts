@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import {
+  loadSeenFailedRuns,
   loadSidebarCollapsed,
   loadThemePreference,
+  saveSeenFailedRuns,
   saveSidebarCollapsed,
   saveThemePreference,
   type ThemePreference,
@@ -15,6 +17,9 @@ export interface PreferencesState {
   readonly sidebarCollapsed: boolean;
   readonly setTheme: (theme: ThemePreference) => void;
   readonly setSidebarCollapsed: (collapsed: boolean) => void;
+  /** R4: failed runs marked as seen in "Needs you" (never changes the run). */
+  readonly seenFailedRuns: readonly string[];
+  readonly markFailedRunSeen: (runId: string) => void;
 }
 
 export const usePreferences = create<PreferencesState>()((set) => ({
@@ -27,5 +32,14 @@ export const usePreferences = create<PreferencesState>()((set) => ({
   setSidebarCollapsed: (sidebarCollapsed) => {
     saveSidebarCollapsed(sidebarCollapsed);
     set({ sidebarCollapsed });
+  },
+  seenFailedRuns: loadSeenFailedRuns(),
+  markFailedRunSeen: (runId) => {
+    set((state) => {
+      if (state.seenFailedRuns.includes(runId)) return state;
+      const seenFailedRuns = [...state.seenFailedRuns, runId];
+      saveSeenFailedRuns(seenFailedRuns);
+      return { seenFailedRuns };
+    });
   },
 }));

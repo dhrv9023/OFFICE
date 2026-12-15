@@ -1,17 +1,11 @@
 import type { DepartmentId, EmployeeId } from '@/domain/ids';
-import { deriveEmployeeStatus } from '@/domain/rules/employeeStatus';
-import { hasBlockedAssignment } from '@/domain/rules/coordination';
-import { deriveAgentPresence, type AgentPresence } from '@/domain/rules/runInsight';
+import {
+  deriveWorkforceActivity,
+  type ActivityState,
+  type EmployeeActivity,
+} from '@/domain/rules/employeeActivity';
 import { deriveEmployeePresence } from '@/domain/rules/meetings';
-import type {
-  EmployeeWorkStatus,
-  Facing,
-  Meeting,
-  OfficeLayout,
-  Run,
-  TileCoord,
-  WorkspaceState,
-} from '@/domain/types';
+import type { Facing, Meeting, OfficeLayout, Run, TileCoord, WorkspaceState } from '@/domain/types';
 
 /** One employee as the office shows them. */
 export interface OfficeEmployee {
@@ -24,13 +18,11 @@ export interface OfficeEmployee {
   readonly departmentId: DepartmentId;
   /** Department colour, e.g. "#e879f9" (shirt colour). */
   readonly color: string;
-  readonly status: EmployeeWorkStatus;
   /**
-   * Phase 2.6: what they are doing as an AI employee, from the run store and
-   * their access (running, waiting for the founder, suspended), or null. Shown
-   * over the task status: a running assignment is real work in progress.
+   * R7.2: what the office shows about their work, from the R7.1 activity rule
+   * (deriveWorkforceActivity) and nothing else. The scene never works it out.
    */
-  readonly agent: AgentPresence;
+  readonly activity: OfficeActivity;
   /**
    * Where they are: at their desk, or in a meeting the founder has started.
    * Derived from meetings only (never from the clock); the game just shows it.
@@ -43,6 +35,32 @@ export interface OfficeEmployee {
 }
 
 /**
+ * The office's marker for an employee: the R7.1 primary state, except that
+ * "available" with a run that exists but is paused (its request decided, not yet
+ * resumed: the activity rule's `run_waiting`) is shown as assigned work, so a
+ * continuing run never looks like an idle employee. null: no marker.
+ */
+export type OfficeIndicator = Exclude<ActivityState, 'available'> | null;
+
+export interface OfficeActivity {
+  readonly indicator: OfficeIndicator;
+  /**
+   * An AI run of theirs is preparing or running (R7.1 `execution.kind ===
+   * 'executing'`). The ONLY thing that may start the typing animation.
+   */
+  readonly executing: boolean;
+}
+
+/** The office marker for one employee's activity (pure; see OfficeIndicator). */
+export function officeActivity(activity: EmployeeActivity | undefined): OfficeActivity {
+  if (!activity) return { indicator: null, executing: false };
+  const executing = activity.execution.kind === 'executing';
+  if (activity.primary !== 'available') return { indicator: activity.primary, executing };
+  // A run exists but is paused, with nothing above it: work underway, not idle.
+  return { indicator: activity.execution.kind === 'none' ? null : 'assigned', executing };
+}
+
+/**
  * Everything the office scene needs from application state — and nothing it
  * could write back. Built by a pure function, pushed to the scene whenever the
  * workspace changes; the scene diffs it against its sprites.
@@ -50,6 +68,12 @@ export interface OfficeEmployee {
 export interface OfficeViewModel {
   readonly employees: readonly OfficeEmployee[];
   readonly selectedEmployeeId: EmployeeId | null;
+  /**
+   * R7.4: until when this view is right if no record changes (epoch ms; null: for
+   * good). The scene reports once when the moment has passed (`view.expired`) and
+   * is given a new view; it does not know, or need to know, what expires.
+   */
+  readonly validUntil: number | null;
 }
 
 /**
@@ -75,13 +99,61 @@ export function meetingSeats(
   return seats;
 }
 
+/** The workspace collections the office reads (R1: callers can subscribe to just these). */
+export type OfficeSource = Pick<
+  WorkspaceState,
+  | 'employees'
+  | 'departments'
+  | 'tasks'
+  | 'meetings'
+  | 'accessProfiles'
+  | 'plans'
+  | 'approvals'
+  | 'executions'
+>;
+
+/** What the activity rule needs besides the records (R7.1 inputs). */
+export interface OfficeActivityInputs {
+  /** Failed runs acknowledged in this browser (preference). */
+  readonly seenFailedRuns: ReadonlySet<string>;
+  /** Now (ISO), for approval expiry only. */
+  readonly now: string;
+}
+
+/** Derives the activity (R7.1) and builds the office view from it, in one call. */
 export function buildOfficeViewModel(
-  state: WorkspaceState,
+  state: OfficeSource,
   layout: OfficeLayout,
   selectedEmployeeId: EmployeeId | null,
   runs: readonly Run[] = [],
+  inputs: OfficeActivityInputs = { seenFailedRuns: new Set(), now: new Date(0).toISOString() },
 ): OfficeViewModel {
-  const tasks = Object.values(state.tasks);
+  return officeViewOf(
+    state,
+    layout,
+    selectedEmployeeId,
+    deriveWorkforceActivity({
+      state,
+      runs,
+      seenFailedRuns: inputs.seenFailedRuns,
+      now: inputs.now,
+    }),
+  );
+}
+
+/**
+ * The office view for an activity result the caller already has. R7.4: the office
+ * page passes the shared R7.3 result, so the office and every list show one
+ * derivation and cannot drift apart when time alone changes it.
+ */
+export function officeViewOf(
+  state: Pick<WorkspaceState, 'employees' | 'departments' | 'meetings'>,
+  layout: OfficeLayout,
+  selectedEmployeeId: EmployeeId | null,
+  activity: ReadonlyMap<EmployeeId, EmployeeActivity>,
+  /** When a waiting request next expires (ISO); null: never. */
+  validUntil: string | null = null,
+): OfficeViewModel {
   const meetings = Object.values(state.meetings);
   const inMeeting = meetingSeats(meetings, layout);
   const employees: OfficeEmployee[] = [];
@@ -97,25 +169,27 @@ export function buildOfficeViewModel(
       role: employee.role,
       departmentId: employee.departmentId,
       color: state.departments[employee.departmentId]?.color ?? '#9ca5b8',
-      status: deriveEmployeeStatus(employee.id, tasks),
-      agent: deriveAgentPresence(
-        employee.id,
-        runs,
-        state.accessProfiles[employee.id],
-        hasBlockedAssignment(employee.id, state, runs),
-      ),
+      activity: officeActivity(activity.get(employee.id)),
       presence: presence.kind,
       seat: chair?.seat ?? desk.seat,
       facing: chair?.facing ?? desk.facing,
       deskId: desk.id,
     });
   }
-  return { employees, selectedEmployeeId };
+  return {
+    employees,
+    selectedEmployeeId,
+    validUntil: validUntil === null ? null : Date.parse(validUntil),
+  };
 }
 
 /** Whether two view models would render the same office (cheap shallow comparison). */
 export function sameOfficeViewModel(a: OfficeViewModel, b: OfficeViewModel): boolean {
-  if (a.selectedEmployeeId !== b.selectedEmployeeId || a.employees.length !== b.employees.length) {
+  if (
+    a.selectedEmployeeId !== b.selectedEmployeeId ||
+    a.validUntil !== b.validUntil ||
+    a.employees.length !== b.employees.length
+  ) {
     return false;
   }
   return a.employees.every((employee, index) => {
@@ -123,8 +197,8 @@ export function sameOfficeViewModel(a: OfficeViewModel, b: OfficeViewModel): boo
     if (!other) return false;
     return (
       employee.id === other.id &&
-      employee.status === other.status &&
-      employee.agent === other.agent &&
+      employee.activity.indicator === other.activity.indicator &&
+      employee.activity.executing === other.activity.executing &&
       employee.presence === other.presence &&
       employee.seat.col === other.seat.col &&
       employee.seat.row === other.seat.row &&

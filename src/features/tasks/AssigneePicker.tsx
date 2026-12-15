@@ -1,11 +1,10 @@
 import { useMemo } from 'react';
 import { Avatar } from '@/components/Avatar';
 import { cn } from '@/components/cn';
-import { StatusIndicator } from '@/components/StatusIndicator';
 import type { EmployeeId } from '@/domain/ids';
 import { checkAssignment, checkUnassignment } from '@/domain/rules/assignment';
 import type { Task } from '@/domain/types';
-import { WORK_STATUS } from '@/features/common/presentation';
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { selectEmployeeSummaries, selectOpenTaskCounts } from '@/stores/selectors';
 import { useWorkspace } from '@/stores/workspace';
 
@@ -46,7 +45,7 @@ export function AssigneePicker({
   const departmentName = workspace.departments[task.departmentId]?.name ?? 'This department';
 
   const option = (summary: (typeof summaries)[number]) => {
-    const { employee, department, status, currentTask } = summary;
+    const { employee, department, currentTask } = summary;
     const check = checkAssignment(task, employee, tasks, { allowCrossDepartment });
     const disabled = !check.ok;
     const open = openCounts[employee.id] ?? 0;
@@ -73,7 +72,7 @@ export function AssigneePicker({
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center justify-between gap-x-2">
             <span className="truncate text-sm font-medium">{employee.name}</span>
-            <StatusIndicator tone={WORK_STATUS[status].tone} label={WORK_STATUS[status].label} />
+            <EmployeeStatus employeeId={employee.id} />
           </span>
           <span className="block truncate text-xs text-muted">
             {employee.role} · {department?.name}

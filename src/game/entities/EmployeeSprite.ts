@@ -1,16 +1,20 @@
 import type Phaser from 'phaser';
+import type { ScreenRect } from '@/bridge/markerGeometry';
 import type { OfficeEmployee } from '@/bridge/officeViewModel';
 import type { Facing } from '@/domain/types';
 import { ISO_GRID } from '../config';
 import { CHARACTER_FRAME, employeeLook } from '@/art/characters';
 import {
+  agentBubbleTexture,
+  assignedBubbleTexture,
   characterTexture,
+  failedBubbleTexture,
+  meetingBubbleTexture,
   ringTexture,
   shadowTexture,
-  meetingBubbleTexture,
   statusBubbleTexture,
-  agentBubbleTexture,
 } from '../assets/textures';
+import { employeeVisual, type BubbleKind } from './employeeVisual';
 import { tileDepth } from '../iso/isoMath';
 import type { SpriteFacing } from '../world/movement';
 
@@ -38,9 +42,14 @@ export class EmployeeSprite {
   private readonly label: Phaser.GameObjects.Text;
   private readonly textureKey: string;
   private readonly facing: SpriteFacing;
-  private status: OfficeEmployee['status'] | null = null;
+  /** The view-model inputs last applied (R7.2: activity and presence only). */
+  private indicator: OfficeEmployee['activity']['indicator'] | undefined = undefined;
+  private executing: boolean | null = null;
   private presence: OfficeEmployee['presence'] | null = null;
-  private agent: OfficeEmployee['agent'] | undefined = undefined;
+  private shown: BubbleKind = null;
+  /** The one attention pulse in flight, if any (never more than one per sprite). */
+  private pulse: Phaser.Tweens.Tween | null = null;
+  private readonly reducedMotion: boolean;
   /** Where this sprite was placed; a different seat means a new sprite. */
   readonly seatKey: string;
   private highlighted = false;
@@ -51,6 +60,7 @@ export class EmployeeSprite {
     employee: OfficeEmployee,
     reducedMotion: boolean,
   ) {
+    this.reducedMotion = reducedMotion;
     this.textureKey = characterTexture(
       scene,
       `character.${employee.id}`,
@@ -94,16 +104,8 @@ export class EmployeeSprite {
       .setOrigin(0.5, 1)
       .setDepth(1e6)
       .setVisible(false);
-    if (!reducedMotion) {
-      scene.tweens.add({
-        targets: this.bubble,
-        y: y - 43,
-        duration: 900,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut',
-      });
-    }
+    // R7.2: no endless bobbing. Markers are still; only the approval hourglass
+    // pulses, once, when it appears (see update).
     this.update(employee);
   }
 
@@ -112,44 +114,92 @@ export class EmployeeSprite {
     // The name tag always shows the current name (e.g. after a rename).
     if (this.label.text !== employee.name) this.label.setText(employee.name);
     if (
-      employee.status === this.status &&
-      employee.presence === this.presence &&
-      employee.agent === this.agent
+      employee.activity.indicator === this.indicator &&
+      employee.activity.executing === this.executing &&
+      employee.presence === this.presence
     ) {
       return;
     }
-    this.status = employee.status;
+    this.indicator = employee.activity.indicator;
+    this.executing = employee.activity.executing;
     this.presence = employee.presence;
-    this.agent = employee.agent;
-    // Phase 2.6: a run in progress is real work; waiting for the founder is not.
-    const working =
-      employee.agent === 'running' || (employee.agent === null && employee.status === 'working');
-    // Typing only at their own desk: in a meeting they sit and listen.
-    if (working && employee.presence === 'at_desk') {
+    // R7.2: everything below comes from the R7.1 activity, via the view model.
+    const visual = employeeVisual(employee);
+    if (visual.typing) {
       this.sprite.play(`${this.textureKey}.type.${this.facing}`, true);
     } else {
       this.sprite.stop();
       this.sprite.setFrame(`${this.facing}.sit`);
     }
-    const bubble =
-      employee.presence === 'in_meeting'
-        ? meetingBubbleTexture(this.scene)
-        : employee.agent === 'running'
-          ? statusBubbleTexture(this.scene, 'working')
-          : employee.agent === 'blocked'
-            ? statusBubbleTexture(this.scene, 'blocked')
-            : employee.agent === 'waiting_for_approval' || employee.agent === 'unavailable'
-              ? agentBubbleTexture(this.scene, employee.agent)
-              : statusBubbleTexture(this.scene, employee.status);
-    this.bubble.setVisible(bubble !== null);
-    if (bubble) this.bubble.setTexture(bubble);
+    const entered = visual.bubble !== this.shown;
+    this.shown = visual.bubble;
+    const texture = this.bubbleTexture(visual.bubble);
+    this.bubble.setVisible(texture !== null);
+    if (texture) this.bubble.setTexture(texture);
+    if (entered) this.stopPulse();
+    if (entered && visual.pulseOnEntry && !this.reducedMotion) {
+      this.pulse = this.scene.tweens.add({
+        targets: this.bubble,
+        scale: 1.3,
+        duration: 220,
+        yoyo: true,
+        repeat: 0,
+        ease: 'Sine.easeOut',
+        onComplete: () => {
+          this.pulse = null;
+        },
+      });
+    }
+  }
+
+  private bubbleTexture(kind: BubbleKind): string | null {
+    switch (kind) {
+      case null:
+        return null;
+      case 'failed':
+        return failedBubbleTexture(this.scene);
+      case 'waiting_for_approval':
+        return agentBubbleTexture(this.scene, 'waiting_for_approval');
+      case 'suspended':
+        return agentBubbleTexture(this.scene, 'unavailable');
+      case 'blocked':
+        return statusBubbleTexture(this.scene, 'blocked');
+      case 'working':
+        return statusBubbleTexture(this.scene, 'working');
+      case 'meeting':
+        return meetingBubbleTexture(this.scene);
+      case 'assigned':
+        return assignedBubbleTexture(this.scene);
+    }
+  }
+
+  /** Ends a pulse early (state changed) and leaves the marker at its normal size. */
+  private stopPulse(): void {
+    if (this.pulse) {
+      this.pulse.stop();
+      this.pulse = null;
+    }
+    this.bubble.setScale(1);
+  }
+
+  /**
+   * R7.4: the marker's box in world pixels at its resting size (the approval pulse
+   * is momentary), or null while no marker is shown.
+   */
+  markerBounds(): ScreenRect | null {
+    const { bubble } = this;
+    if (!bubble.visible) return null;
+    const left = bubble.x - bubble.width * bubble.originX;
+    const top = bubble.y - bubble.height * bubble.originY;
+    return { left, top, right: left + bubble.width, bottom: top + bubble.height };
   }
 
   /** What the sprite shows right now (development verification only). */
-  debugState(): { bubble: string | null; typing: boolean } {
+  debugState(): { bubble: string | null; typing: boolean; pulsing: boolean } {
     return {
       bubble: this.bubble.visible ? this.bubble.texture.key : null,
       typing: this.sprite.anims.isPlaying,
+      pulsing: this.pulse !== null,
     };
   }
 
@@ -174,6 +224,7 @@ export class EmployeeSprite {
   }
 
   destroy(): void {
+    this.stopPulse();
     for (const object of [this.sprite, this.shadow, this.ring, this.bubble, this.label])
       object.destroy();
   }

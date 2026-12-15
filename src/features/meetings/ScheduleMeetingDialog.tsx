@@ -5,7 +5,6 @@ import { Button } from '@/components/Button';
 import { cn } from '@/components/cn';
 import { Dialog } from '@/components/Dialog';
 import { Input, Select, Textarea } from '@/components/Field';
-import { StatusIndicator } from '@/components/StatusIndicator';
 import { toast } from '@/components/toast/toastStore';
 import type { DomainError } from '@/domain/errors';
 import type { EmployeeId, ProjectId, RoomId } from '@/domain/ids';
@@ -13,12 +12,8 @@ import { findMeetingClash } from '@/domain/rules/meetings';
 import { LIMITS } from '@/domain/rules/validation';
 import { USER_ACTOR, type Meeting } from '@/domain/types';
 import { errorTitle, fieldError } from '@/features/common/commandFeedback';
-import {
-  formatDuration,
-  formatMeetingTime,
-  localNow,
-  WORK_STATUS,
-} from '@/features/common/presentation';
+import { formatDuration, formatMeetingTime, localNow } from '@/features/common/presentation';
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { selectEmployeeSummaries } from '@/stores/selectors';
 import { useWorkspace } from '@/stores/workspace';
 
@@ -278,7 +273,7 @@ function ScheduleForm({
             </button>
           </div>
           <ul className="grid gap-2 sm:grid-cols-2">
-            {team.map(({ employee, department, status }) => {
+            {team.map(({ employee, department }) => {
               const checked = participants.includes(employee.id);
               const busy = busyIn(employee.id);
               return (
@@ -308,10 +303,7 @@ function ScheduleForm({
                         <span className="block truncate text-xs text-muted">{employee.role}</span>
                       )}
                     </span>
-                    <StatusIndicator
-                      tone={WORK_STATUS[status].tone}
-                      label={WORK_STATUS[status].label}
-                    />
+                    <EmployeeStatus employeeId={employee.id} />
                   </label>
                 </li>
               );
