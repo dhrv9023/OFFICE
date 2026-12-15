@@ -160,6 +160,9 @@ Three consecutive full browser suites on the final code. The runner never retrie
 
 The 22 existing scripts plus `ui-closeout`. Source was identical by hash throughout.
 
+**Overnight, ten more full suites ran on the same code** (2026-12-15 22:49 to 2026-12-16 04:06): all ten passed 23 of 23 scripts with 593 checks
+each, with no failures, skips, errors or timeouts. That makes 13 consecutive clean suites on the final code.
+
 **An earlier set of three also passed** (19:12 to 20:49, same counts) and was set aside. Looking at its screenshots showed the top-bar fault
 in section 10, which the new script had missed because a phone's reported width grows to fit a page that is too wide. The check was
 corrected, it then failed, the fault was fixed, and all three suites were repeated.
@@ -182,14 +185,14 @@ Its labels now give way to icons according to the size of the text. Normal sizes
 ## 11. Issue #24
 
 `pausableLocks.ts` was not changed. `page-departure` (23 checks: departure while holding, three tabs, two employees, approved, refused,
-withdrawn, expired, stopped, tab switching, Back, reload, rapid navigation) passed in all six full suites of this phase, and `phase-2-6`
+withdrawn, expired, stopped, tab switching, Back, reload, rapid navigation) passed in all 16 full suites of this phase, and `phase-2-6`
 passed each time.
 
 ## 12. Issues #26 and #18: assessed, not changed
 
 | Issue                                         | Reproduced today                                                                                         | Effect                                                                                                | Blocks release? | Next step                                                           |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------- |
-| **#26** `phase-2-4` failed once on 2026-12-14 | No: 20 of 20 alone, and in all six suites                                                                | A test timeout; no user report                                                                        | No              | If it returns, record the tab's state, as `phase-2-6` does          |
+| **#26** `phase-2-4` failed once on 2026-12-14 | No: 20 of 20 alone, and in all 16 suites                                                                 | A test timeout; no user report                                                                        | No              | If it returns, record the tab's state, as `phase-2-6` does          |
 | **#18** Two tabs saving at once conflict      | Yes. Saves 0 to 10 ms apart: 24 of 24. 25 ms: 11 of 12. 50 ms: 0 of 12. 100 ms: 6 of 12. 250 ms: 0 of 12 | One tab shows a notice and asks which version to keep. **Nothing was lost without a notice: 0 of 72** | No              | Decide in the main roadmap, before several people share a workspace |
 
 One person rarely saves in two tabs within a tenth of a second. Background work in another tab can coincide with a click.
