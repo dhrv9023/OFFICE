@@ -318,3 +318,7 @@ unchanged.
 The earlier uncommitted work is as it was. Compared by hash with the state before R7.5, the only
 files under `src` and `scripts` that differ are those in section 14, and `server/` is identical.
 Browser tests used a scripted model and caused no outside side effects.
+
+---
+
+_Added 2026-12-15: R7.7 dealt with the less strict Retry and Continue buttons and the missing model connections after a reload (section 19). See `PHASE_R7_7_REPORT.md`. The report above is as delivered._

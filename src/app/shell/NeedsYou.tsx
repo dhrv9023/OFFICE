@@ -61,7 +61,7 @@ export function NeedsYouControl({
       trigger={
         <>
           <Inbox className="size-4 shrink-0" aria-hidden="true" />
-          <span className="hidden min-[360px]:inline">Needs you</span>
+          <span className="hidden @[21rem]/hud:inline">Needs you</span>
           {attention.total > 0 ? (
             <span
               aria-hidden="true"

@@ -231,3 +231,7 @@ The 21 scripts of section 7, unchanged, plus `page-departure` for #24. Typecheck
 `phase-2-4` (#26) passed every time. Its single failure in run C is still unexplained, so #26 stays open.
 
 R7.7 was not started, and nothing was staged or committed.
+
+---
+
+_Added 2026-12-15: R7.7 dealt with the handoff list in section 12. See `PHASE_R7_7_REPORT.md`. The report above is as delivered._

@@ -44,7 +44,7 @@ export function PeopleControl({
       trigger={
         <>
           <Users className="size-4 shrink-0" aria-hidden="true" />
-          <span className="hidden min-[360px]:inline">People</span>
+          <span className="hidden @[21rem]/hud:inline">People</span>
         </>
       }
     >

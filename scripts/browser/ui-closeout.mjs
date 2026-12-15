@@ -170,7 +170,9 @@ const SIZES = [
   [844, 390, true],
   [320, 568, true],
 ];
+let screenWidth = 1440;
 const setSize = async (width, height, touch) => {
+  screenWidth = width;
   await send('Emulation.setTouchEmulationEnabled', {
     enabled: touch,
     maxTouchPoints: touch ? 5 : 1,
@@ -183,7 +185,9 @@ const setSize = async (width, height, touch) => {
   });
 };
 /** What is wrong with the screen as it stands. */
-const AUDIT = `(() => {
+/** `width`: the screen's. A phone's own `innerWidth` grows to fit a page that is too wide. */
+const auditOf = (width) => `(() => {
+  const wide = ${String(width)};
   const shown = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[inert], [aria-hidden="true"]') && !e.closest('.sr-only'); };
   const name = (e) => { const by = e.getAttribute('aria-labelledby'); const label = e.id ? document.querySelector('label[for="' + CSS.escape(e.id) + '"]') : null; return (e.getAttribute('aria-label') || (by && by.split(/\\s+/).map((i) => document.getElementById(i)?.textContent ?? '').join(' ')) || label?.textContent || e.closest('label')?.textContent || e.textContent || e.getAttribute('title') || '').trim(); };
   const tell = (e) => e.tagName.toLowerCase() + ' "' + (name(e) || e.outerHTML.slice(0, 60)).slice(0, 40) + '"';
@@ -194,8 +198,8 @@ const AUDIT = `(() => {
   const area = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p; return null; };
   const inline = (e) => e.tagName === 'A' && getComputedStyle(e).display === 'inline';
   return {
-    wide: document.documentElement.scrollWidth > innerWidth + 1,
-    cut: controls.filter((e) => { const r = e.getBoundingClientRect(); return (r.right > innerWidth + 1 || r.left < -1) && !scrolls(e); }).map(tell),
+    wide: Math.max(innerWidth, document.documentElement.scrollWidth) > wide + 1,
+    cut: controls.filter((e) => { const r = e.getBoundingClientRect(); return (r.right > wide + 1 || r.left < -1) && !scrolls(e); }).map(tell),
     unnamed: controls.filter((e) => !name(e)).map(tell),
     small: controls.filter((e) => {
       // WCAG 2.5.8: at least 24 px, or a 24 px circle round its middle that no other target touches.
@@ -217,7 +221,7 @@ const AUDIT = `(() => {
   };
 })()`;
 const audit = async (label, problems) => {
-  const found = await evaluate(AUDIT);
+  const found = await evaluate(auditOf(screenWidth));
   for (const [what, value] of Object.entries(found)) {
     const bad =
       what === 'wide'
@@ -265,7 +269,7 @@ await section('4. text and keyboard', async () => {
       await until(() => evaluate(`Boolean(${ready})`), name);
       await evaluate(`document.documentElement.style.fontSize = '200%'`);
       await sleep(350);
-      const found = await evaluate(AUDIT);
+      const found = await evaluate(auditOf(screenWidth));
       if (found.wide || found.cut.length)
         problems.push({ width, name, wide: found.wide, cut: found.cut.slice(0, 5) });
       if (name === 'run failed' || name === 'approvals')
@@ -274,7 +278,7 @@ await section('4. text and keyboard', async () => {
   }
   notes.text200 = problems;
   check(
-    `text at 200 %, at 1440 and 390 wide: nothing too wide or cut off${problems.length ? ` ${JSON.stringify(problems).slice(0, 900)}` : ''}`,
+    `text at 200 %, at 1440 and 390 wide: the window is never too wide and no control is cut off (a page may scroll sideways inside its sheet)${problems.length ? ` ${JSON.stringify(problems).slice(0, 900)}` : ''}`,
     problems.length === 0,
   );
 

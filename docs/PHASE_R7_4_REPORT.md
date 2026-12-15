@@ -258,3 +258,7 @@ The only assertion changed was in the new `offscreen.mjs`, as described in secti
 R7.5, R7.6 and R7.7 were not started. No new status, dependency, schema, stored state, backend, AI runtime or
 approval command. No camera rewrite, and the R7.3 hook and R7.1 failure rules are unchanged apart from
 re-deriving on expiry.
+
+---
+
+_Added 2026-12-15: R7.7 dealt with the panning cost, late expiry on other pages and people without desks (section 19). See `PHASE_R7_7_REPORT.md`. The report above is as delivered._

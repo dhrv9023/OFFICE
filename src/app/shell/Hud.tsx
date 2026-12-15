@@ -26,6 +26,9 @@ import { PeopleControl } from './PeoplePanel';
  *  - People: everyone, with status; choosing someone shows them in the office;
  *  - Work: the existing work pages (Dashboard, Projects, Tasks, Meetings, …);
  *  - Needs you: decisions and problems first, then updates (notifications).
+ *
+ * The labels show from 21rem of room: measured in text size, so a phone with large text
+ * gets the icons (each button keeps its name) instead of a row wider than the screen.
  */
 
 export type HudPanelId = 'people' | 'needs';
@@ -41,7 +44,7 @@ export function HudBar({
   return (
     <nav
       aria-label="Main"
-      className="relative z-30 flex shrink-0 items-center gap-1 bg-canvas pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]"
+      className="@container/hud relative z-30 flex shrink-0 items-center gap-1 bg-canvas pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]"
     >
       <div className="flex h-12 min-w-0 flex-1 items-center">
         <CompanyMenu />
@@ -138,7 +141,7 @@ function WorkMenu() {
       trigger={
         <>
           <BriefcaseBusiness className="size-4 shrink-0" aria-hidden="true" />
-          <span className="hidden min-[360px]:inline">Work</span>
+          <span className="hidden @[21rem]/hud:inline">Work</span>
         </>
       }
       items={[
