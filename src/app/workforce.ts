@@ -1,13 +1,15 @@
-import { commands } from '@/commands';
+import { commands, workspaceLifecycle } from '@/commands';
 import type { EmployeeId, ProjectId } from '@/domain/ids';
 import { deriveWorkload, validatePlan } from '@/domain/rules/coordination';
 import { USER_ACTOR, type CoordinationPlan, type Notification } from '@/domain/types';
 import { proposeAssignments } from '@/runtime/coordinator';
 import { createWorkforceDriver } from '@/runtime/workforceDriver';
 import { systemClock } from '@/services/clock';
+import { getAppStatus, subscribeAppStatus } from '@/stores/appStatus';
 import { getRuns, subscribeRuns } from '@/stores/runs';
 import { getWorkspace, subscribeWorkspace } from '@/stores/workspace';
 import { agentRuntime, providers } from './agentRuntime';
+import { createLeadership } from './workforceLeadership';
 
 /*
  * Coordinated work in the running app (Phase 2.7): the driver starts launched
@@ -64,63 +66,134 @@ export const workforceDriver = createWorkforceDriver({
   notify: (input) => commands.notify(USER_ACTOR, input),
 });
 
-let started = false;
-
 /**
  * One tab at a time runs the driver and the notifier (Phase 2.7): every tab
  * would see the same events at the same moment, and two tabs writing the same
  * notification together would make one tab's save conflict (Phase 2.2 refuses
  * to overwrite another tab's write). The tab holding the Web Lock leads; when it
  * closes, the next waiting tab takes over. Without Web Locks (one tab), it leads.
+ *
+ * R1.1: the election lives in workforceLeadership.ts. A tab gives up leadership
+ * while its page is frozen or cached (it would otherwise hold the lock forever),
+ * and while it cannot save (it could neither start work nor record notifications).
  */
 const LEADER_LOCK = 'project-hq:workforce-leader';
+/** How often the leader re-checks without any change (missed wake-ups, retries). */
+const PERIODIC_PASS_MS = 30_000;
 
-export function startWorkforceServices(): () => void {
-  if (started) return () => undefined;
-  started = true;
-  const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
-  if (!locks) return runWorkforceServices();
-  let stop: (() => void) | null = null;
-  let release: (() => void) | null = null;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  void locks.request(LEADER_LOCK, async () => {
-    if (!started) return;
-    stop = runWorkforceServices();
-    await held;
-  });
-  return () => {
-    stop?.();
-    release?.();
-    started = false;
-  };
+/** Why this tab may not lead now: the runtime's own "can we save?" rule, explained. */
+function cannotLeadReason(): string | null {
+  const { phase, operation, save, runSave, runStore } = getAppStatus();
+  if (phase.status !== 'ready') return 'The workspace is not loaded.';
+  if (phase.storage !== 'persistent') return 'This workspace is not being saved.';
+  if (operation !== null) return 'The workspace is being replaced.';
+  if (save.state === 'error') return 'This tab cannot save its changes.';
+  if (runStore.state !== 'ready' || runSave.state === 'error') {
+    return 'This tab cannot save AI employee runs.';
+  }
+  return null;
 }
 
+const leadership = createLeadership({
+  locks: typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null,
+  lockName: LEADER_LOCK,
+  ineligibleReason: cannotLeadReason,
+  onEligibilityChange: (listener) => {
+    let last = cannotLeadReason();
+    return subscribeAppStatus(() => {
+      const next = cannotLeadReason();
+      if (next === last) return;
+      last = next;
+      listener();
+    });
+  },
+  lifecycle: typeof window === 'undefined' ? [] : [window, document],
+  run: runWorkforceServices,
+  now: () => Date.now(),
+  onError: (error) => {
+    console.warn('Workforce leadership failed', error);
+  },
+});
+
+/** Whether this tab runs the workforce services, and why not (observable; R1.1). */
+export const workforceLeadership = {
+  status: () => leadership.status(),
+  subscribe: (listener: Parameters<typeof leadership.subscribe>[0]) =>
+    leadership.subscribe(listener),
+};
+
+export function startWorkforceServices(): () => void {
+  return leadership.start();
+}
+
+/**
+ * R1.1: the leader writes in the background (notifications, assignment starts),
+ * so it waits until the workspace has been quiet for a moment before a pass, and
+ * catches up with the copy on disk first. A founder's burst in another tab (create
+ * an objective, then launch it) then lands before the leader writes, instead of
+ * racing it into a revision conflict. A steady stream of changes cannot postpone a
+ * pass for longer than MAX_DEFER_MS.
+ */
+const QUIET_MS = 300;
+const MAX_DEFER_MS = 2_000;
+
+/** The leader's services: one driver and notifier pass per quiet burst of changes. */
 function runWorkforceServices(): () => void {
-  let scheduled = false;
-  const tick = () => {
-    if (scheduled) return;
-    scheduled = true;
-    // One pass per burst of changes.
-    setTimeout(() => {
-      scheduled = false;
+  let stopped = false;
+  /** Read through a function: `stop()` may run while a pass awaits. */
+  const isStopped = () => stopped;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let firstRequestAt: number | null = null;
+  let running = false;
+  let again = false;
+
+  const pass = async () => {
+    timer = null;
+    firstRequestAt = null;
+    if (stopped) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      // Start from the newest saved copy (no-op when current; refused if this tab
+      // has unsaved changes, which the autosaver is writing).
+      await workspaceLifecycle.syncFromDisk();
+      if (isStopped()) return;
       void workforceDriver.drive();
       for (const notification of workforceDriver.notify()) alertDesktop(notification);
-    }, 50);
+    } finally {
+      running = false;
+      if (again && !isStopped()) {
+        again = false;
+        schedule();
+      }
+    }
+  };
+  const schedule = () => {
+    if (stopped) return;
+    const now = Date.now();
+    firstRequestAt ??= now;
+    if (timer !== null) clearTimeout(timer);
+    const wait = Math.max(0, Math.min(QUIET_MS, firstRequestAt + MAX_DEFER_MS - now));
+    timer = setTimeout(() => {
+      void pass();
+    }, wait);
   };
   const stopWorkspace = subscribeWorkspace(() => {
     workforceDriver.reset();
-    tick();
+    schedule();
   });
-  const stopRuns = subscribeRuns(tick);
-  const timer = setInterval(tick, 60_000);
-  tick();
+  const stopRuns = subscribeRuns(schedule);
+  const interval = setInterval(schedule, PERIODIC_PASS_MS);
+  schedule();
   return () => {
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
     stopWorkspace();
     stopRuns();
-    clearInterval(timer);
-    started = false;
+    clearInterval(interval);
   };
 }
 
@@ -160,7 +233,7 @@ export async function draftWithCoordinator(
     const employee = state.employees[employeeId];
     if (!employee) return [];
     const brief = state.agentConfigs[employeeId];
-    const workload = deriveWorkload(employeeId, state, runs, today);
+    const workload = deriveWorkload(employeeId, state, runs, today, systemClock.now());
     return [
       {
         employeeId,

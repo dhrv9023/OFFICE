@@ -301,7 +301,13 @@ describe('coordination evaluation (Phase 2.7)', () => {
     ]);
     expect(planWarnings(draft, h.state()).map((warning) => warning.kind)).toContain('capacity');
     launch(draft.id);
-    const workload = deriveWorkload(EMP.ryan, h.state(), h.runs(), '2026-02-01');
+    const workload = deriveWorkload(
+      EMP.ryan,
+      h.state(),
+      h.runs(),
+      '2026-02-01',
+      '2026-02-01T09:00:00.000Z',
+    );
     expect(workload.state).toBe('at_capacity');
     expect(workload.reasons.join(' ')).toMatch(/2 open assignments \(limit 1\)/);
   });
@@ -680,5 +686,79 @@ describe('coordination evaluation (Phase 2.7)', () => {
       ),
       'permission_denied',
     );
+  });
+  it('15. retries an assignment that could not start, after a delay, without duplicating it (R1.1)', async () => {
+    const draft = plan([{ id: 'a1', employeeId: EMP.ryan }]);
+    launch(draft.id);
+    script('Ryan Miller', works('Done after the outage.'));
+    const rt = runtime();
+    let now = 0;
+    let outage = true;
+    const driver = createWorkforceDriver({
+      state: () => h.state(),
+      runs: () => h.runs(),
+      today: () => clock.now().slice(0, 10),
+      start: (employeeId, instruction, options) =>
+        outage
+          ? Promise.resolve({
+              ok: false as const,
+              error: { code: 'persistence_unavailable' as const, message: 'Storage is busy.' },
+            })
+          : rt.start(employeeId, instruction, options),
+      notify: (input) => h.commands.notify(USER_ACTOR, input),
+      now: () => now,
+      retryAfterMs: 1_000,
+    });
+    await driver.drive();
+    expect(linked(draft.id, 'a1')).toHaveLength(0);
+    outage = false;
+    now = 999;
+    await driver.drive();
+    expect(linked(draft.id, 'a1')).toHaveLength(0);
+    now = 1_000;
+    await driver.drive();
+    await rt.settled();
+    await driver.drive();
+    expect(linked(draft.id, 'a1')).toHaveLength(1);
+    expect(status(draft.id, 'a1')).toBe('completed');
+    const keys = h.state().notifications.map((item) => item.key ?? '');
+    expect(keys.filter((key) => key.startsWith('assignment-not-started:'))).toHaveLength(1);
+  });
+
+  it('16. a new leader starts an assignment the previous leader could not, exactly once (R1.1)', async () => {
+    const draft = plan([
+      { id: 'a1', employeeId: EMP.ryan },
+      { id: 'a2', employeeId: EMP.sarah, dependsOn: ['a1'] },
+    ]);
+    launch(draft.id);
+    script('Ryan Miller', works('Built.'));
+    script('Sarah Chen', works('Reviewed.'));
+    const oldLeader = createWorkforceDriver({
+      state: () => h.state(),
+      runs: () => h.runs(),
+      today: () => clock.now().slice(0, 10),
+      start: () =>
+        Promise.resolve({
+          ok: false as const,
+          error: { code: 'persistence_unavailable' as const, message: 'This tab cannot save.' },
+        }),
+      notify: (input) => h.commands.notify(USER_ACTOR, input),
+    });
+    await oldLeader.drive();
+    expect(linked(draft.id, 'a1')).toHaveLength(0);
+    // Leadership moves to another tab with its own runtime and driver.
+    const rt = runtime(hub.tab());
+    const newLeader = driverFor(rt);
+    void newLeader.drive();
+    void newLeader.drive();
+    await rt.settled();
+    expect(linked(draft.id, 'a1')).toHaveLength(1);
+    // The dependent becomes ready only now; repeated passes start it once.
+    await newLeader.drive();
+    await newLeader.drive();
+    await rt.settled();
+    await oldLeader.drive();
+    expect(linked(draft.id, 'a2')).toHaveLength(1);
+    expect([status(draft.id, 'a1'), status(draft.id, 'a2')]).toEqual(['completed', 'completed']);
   });
 });

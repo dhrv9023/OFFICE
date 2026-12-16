@@ -1,9 +1,8 @@
-import { ArrowLeft, Send, Settings2, ShieldCheck } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { agentRuntime } from '@/app/agentRuntime';
 import { commands } from '@/commands';
-import { Avatar } from '@/components/Avatar';
-import { Button, IconButton } from '@/components/Button';
+import { Button } from '@/components/Button';
 import { cn } from '@/components/cn';
 import { RelativeTime } from '@/components/time';
 import { toast } from '@/components/toast/toastStore';
@@ -23,19 +22,20 @@ import { useRuns } from '@/stores/runs';
  * sent back through the gateway (so `message.send` decides). What they did along
  * the way is shown from the run record, never as chat. An employee that cannot
  * run gets no composer and no pretend reply.
+ *
+ * R5: the body of the profile's Talk tab. It has no header or back bar of its own
+ * (the profile has the one identity header), and what is missing is explained once,
+ * in the profile's readiness block.
  */
 export function TalkPanel({
   member,
-  onBack,
-  onManageAccess,
-  onConfigure,
+  onShowReadiness,
 }: {
   member: EmployeeSummary;
-  onBack: () => void;
-  onManageAccess: () => void;
-  onConfigure: () => void;
+  /** Takes the founder to the readiness block (what is missing, and how to fix it). */
+  onShowReadiness: () => void;
 }) {
-  const { employee, department } = member;
+  const { employee } = member;
   const workspace = useWorkspace((state) => state);
   const allRuns = useRuns((all) => all);
   const { state: service } = useProviderStatus();
@@ -88,22 +88,6 @@ export function TalkPanel({
 
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
-        <IconButton icon={ArrowLeft} label={`Back to ${employee.name}`} onClick={onBack} />
-        <span className="text-sm text-muted">Talk</span>
-      </div>
-      <Section>
-        <div className="flex items-center gap-3">
-          <Avatar avatarId={employee.avatarId} color={department?.color} size="lg" />
-          <div className="min-w-0">
-            <h2 id="inspector-title" className="text-base font-semibold break-words">
-              {employee.name}
-            </h2>
-            <p className="text-sm text-muted">{employee.role}</p>
-          </div>
-        </div>
-      </Section>
-
       <Section title="Conversation">
         {thread.length === 0 ? (
           <p className="text-sm text-muted">No messages yet.</p>
@@ -158,26 +142,12 @@ export function TalkPanel({
                 ? `${employee.name} cannot answer right now`
                 : `${employee.name} is not connected to an AI agent yet`}
             </p>
-            <ul className="mt-1 list-disc pl-4 text-muted">
-              {readiness.issues.map((issue) => (
-                <li key={issue.text}>{issue.text}</li>
-              ))}
-              {service.kind === 'unreachable' ? <li>{service.message}</li> : null}
-              {needsGeminiKey && service.kind === 'ready' && !service.status.configured ? (
-                <li>No Gemini API key is configured.</li>
-              ) : null}
-            </ul>
             <p className="mt-1 text-muted">
               Nothing here is simulated: until then, nobody reads or answers.
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" icon={ShieldCheck} onClick={onManageAccess}>
-                Access
-              </Button>
-              <Button size="sm" icon={Settings2} onClick={onConfigure}>
-                AI configuration
-              </Button>
-            </div>
+            <Button size="sm" className="mt-3 pointer-coarse:min-h-11" onClick={onShowReadiness}>
+              See what is missing
+            </Button>
           </div>
         ) : !readiness.canReply ? (
           <p className="mb-2 text-xs text-muted">

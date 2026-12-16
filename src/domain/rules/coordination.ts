@@ -5,6 +5,7 @@ import { PRIORITIES } from '../types/priority';
 import { isTerminalRunStatus, type Run } from '../types/run';
 import { isTerminalStatus } from '../types/task';
 import type { WorkspaceState } from '../types/workspace';
+import { awaitsDecision, waitsOnExpired } from './runs';
 import { validateDeadline } from './validation';
 
 /*
@@ -399,6 +400,8 @@ export function deriveWorkload(
   state: Pick<WorkspaceState, 'plans' | 'tasks' | 'approvals' | 'accessProfiles' | 'agentConfigs'>,
   runs: readonly Run[],
   today: string,
+  /** ISO time: a request past its expiry is no longer waiting (R7.7). */
+  now: string,
 ): Workload {
   const config: AgentConfig | undefined = state.agentConfigs[employeeId];
   const capacity = config?.maxOpenAssignments ?? 3;
@@ -411,7 +414,7 @@ export function deriveWorkload(
     (task) => task.deadline !== null && task.deadline < today,
   ).length;
   const pendingApprovals = state.approvals.filter(
-    (approval) => approval.requesterId === employeeId && approval.status === 'pending',
+    (approval) => approval.requesterId === employeeId && awaitsDecision(approval, now),
   ).length;
   const assignments = openAssignmentsOf(employeeId, state, runs);
   const blockedAssignments = assignments.filter(
@@ -431,6 +434,10 @@ export function deriveWorkload(
   if (access !== 'active') {
     reasons.push(access === 'suspended' ? 'AI access is suspended.' : 'AI access is not enabled.');
     return { ...base, state: 'unavailable', reasons };
+  }
+  if (activeRun && waitsOnExpired(activeRun, state.approvals, now)) {
+    reasons.push(`The request of run ${activeRun.id} expired; the run is about to end.`);
+    return { ...base, state: 'busy', reasons };
   }
   if (activeRun?.status === 'waiting_for_approval') {
     reasons.push(

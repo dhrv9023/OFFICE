@@ -79,7 +79,8 @@ export function focusOf(
 }
 
 export const FOCUS_LABEL: Record<FocusKind, string> = {
-  working: 'Working on',
+  // R7.3: a task marked in progress, not proof that work is happening.
+  working: 'Current task',
   reviewing: 'Waiting for review',
   blocked: 'Blocked on',
   next: 'Up next',

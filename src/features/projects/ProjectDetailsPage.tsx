@@ -14,7 +14,7 @@ import { StatusIndicator } from '@/components/StatusIndicator';
 import { RelativeTime } from '@/components/time';
 import type { ProjectId } from '@/domain/ids';
 import { unresolvedDependencies } from '@/domain/rules/dependencies';
-import { deriveEmployeeStatus } from '@/domain/rules/employeeStatus';
+import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { TASK_STATUSES, type TaskStatus, type WorkspaceState } from '@/domain/types';
 import { ActorAvatar } from '@/features/common/ActorAvatar';
 import { actorName } from '@/features/common/actors';
@@ -25,7 +25,6 @@ import {
   PROJECT_CATEGORY,
   PROJECT_STATUS,
   TASK_STATUS,
-  WORK_STATUS,
 } from '@/features/common/presentation';
 import { TaskFormDialog } from '@/features/tasks/TaskFormDialog';
 import { useTaskLink } from '@/features/tasks/taskLink';
@@ -282,10 +281,6 @@ export function ProjectDetailsPage() {
                 ) : (
                   <ul className="flex flex-col gap-3">
                     {assignees.map((employee) => {
-                      const status = deriveEmployeeStatus(
-                        employee.id,
-                        Object.values(workspace.tasks),
-                      );
                       const own = tasks.filter((task) => task.assigneeId === employee.id).length;
                       return (
                         <li key={employee.id} className="flex items-center gap-3">
@@ -300,10 +295,7 @@ export function ProjectDetailsPage() {
                               {own} {own === 1 ? 'task' : 'tasks'} here
                             </p>
                           </div>
-                          <StatusIndicator
-                            tone={WORK_STATUS[status].tone}
-                            label={WORK_STATUS[status].label}
-                          />
+                          <EmployeeStatus employeeId={employee.id} />
                         </li>
                       );
                     })}

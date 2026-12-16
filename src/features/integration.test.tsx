@@ -75,13 +75,13 @@ function operateCompanyThroughTheUi(router: ReturnType<typeof renderApp>['router
 
 describe('operating the company through the UI', () => {
   it('updates the dashboard, employee status, progress, activity and notifications', () => {
-    const { router } = renderApp('/');
+    const { router } = renderApp('/dashboard'); // R4: the dashboard moved from /
     expect(metric('Active projects')).toBe('0');
 
     operateCompanyThroughTheUi(router);
 
     act(() => {
-      void router.navigate('/');
+      void router.navigate('/dashboard');
     });
     expect(metric('Active projects')).toBe('1');
     expect(metric('In progress')).toBe('0');
@@ -117,7 +117,7 @@ describe('operating the company through the UI', () => {
   });
 
   it('keeps everything after a refresh', async () => {
-    const { router } = renderApp('/');
+    const { router } = renderApp('/dashboard'); // R4: the dashboard moved from /
     operateCompanyThroughTheUi(router);
     await act(() => workspaceLifecycle.flush());
     const before = getWorkspace();

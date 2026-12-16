@@ -1,5 +1,5 @@
 import { CheckCircle2, ShieldCheck, XCircle } from 'lucide-react';
-import { useId, useMemo, useState, type SyntheticEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type SyntheticEvent } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
 import { ROUTES } from '@/app/navigation';
 import { commands, previewApproval } from '@/commands';
@@ -27,6 +27,8 @@ import { useWorkspace } from '@/stores/workspace';
 import { describeInput } from './describeInput';
 import { ExecutionLog } from './ExecutionLog';
 import { APPROVAL_STATUS } from './statusLabels';
+import { approvalStatusAt, awaitsDecision } from '@/domain/rules/runs';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { useRuns } from '@/stores/runs';
 import { PERMISSIONS } from '@/domain/types';
 import { toolLabel } from '@/features/agents/runPresentation';
@@ -43,9 +45,11 @@ export function ApprovalsPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
   const tab: Tab = requested === 'log' ? requested : 'requests';
-  const pending = workspace.approvals.filter((approval) => approval.status === 'pending');
+  // R7.7: what the founder can still decide; a request past its expiry is listed as expired.
+  const now = useApprovalNow();
+  const pending = workspace.approvals.filter((approval) => awaitsDecision(approval, now));
   const decided = [...workspace.approvals]
-    .filter((approval) => approval.status !== 'pending')
+    .filter((approval) => !awaitsDecision(approval, now))
     .sort((a, b) => (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt));
 
   // Phase 2.6: runs have their own page; the old tab link still works.
@@ -96,6 +100,22 @@ function Requests({
     approval: ApprovalRequest;
     verdict: 'approve' | 'reject';
   } | null>(null);
+  // R4: `?request=apr_…` (from "Needs you") brings that request into view and
+  // gives it focus, a frame later so the sheet's own focus handling goes first.
+  const [params] = useSearchParams();
+  const requested = params.get('request');
+  useEffect(() => {
+    if (!requested) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.getElementById(`request-${requested}`);
+      if (!card) return;
+      // Focusing scrolls it into view.
+      card.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [requested]);
   return (
     <div className="flex flex-col gap-10">
       <section aria-labelledby="pending-heading">
@@ -112,7 +132,16 @@ function Requests({
         ) : (
           <ul className="flex flex-col gap-3">
             {pending.map((approval) => (
-              <li key={approval.id}>
+              <li
+                key={approval.id}
+                id={`request-${approval.id}`}
+                tabIndex={-1}
+                aria-label={approval.summary}
+                className={cn(
+                  'rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-focus',
+                  approval.id === requested && 'ring-2 ring-warning/60',
+                )}
+              >
                 <RequestCard
                   approval={approval}
                   workspace={workspace}
@@ -169,7 +198,8 @@ function RequestCard({
 }) {
   const requester = workspace.employees[approval.requesterId];
   const department = requester ? workspace.departments[requester.departmentId] : undefined;
-  const status = APPROVAL_STATUS[approval.status];
+  const shown = approvalStatusAt(approval, useApprovalNow());
+  const status = APPROVAL_STATUS[shown];
   const lines = describeInput(approval.action.input, workspace);
   return (
     <Card className="p-4 sm:p-5">
@@ -185,7 +215,7 @@ function RequestCard({
           <p className="mt-0.5 text-sm text-muted">
             Requested by {requester?.name ?? approval.requesterId} ·{' '}
             <RelativeTime iso={approval.createdAt} />
-            {approval.status === 'pending' ? (
+            {shown === 'pending' ? (
               <>
                 {' '}
                 · expires <RelativeTime iso={approval.expiresAt} />
@@ -195,9 +225,7 @@ function RequestCard({
         </div>
       </div>
       <RequestOrigin approval={approval} />
-      {approval.status === 'pending' ? (
-        <BeforeYouDecide approval={approval} workspace={workspace} />
-      ) : null}
+      {shown === 'pending' ? <BeforeYouDecide approval={approval} workspace={workspace} /> : null}
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-muted">Their reason</dt>
@@ -223,7 +251,7 @@ function RequestCard({
           </dl>
         </div>
       ) : null}
-      {approval.status !== 'pending' ? (
+      {shown !== 'pending' ? (
         <p className="mt-3 text-sm text-muted">
           {status.label}
           {approval.decidedAt ? (
@@ -272,6 +300,10 @@ function DecisionDialog({
 }) {
   const [note, setNote] = useState('');
   const [error, setError] = useState<DomainError | null>(null);
+  // R7.7: the record as it is now: it may expire, or be decided in another tab, while this is open.
+  const now = useApprovalNow();
+  const current = workspace.approvals.find((item) => item.id === approval.id);
+  const status = current ? approvalStatusAt(current, now) : null;
   const formId = useId();
   const requester = workspace.employees[approval.requesterId]?.name ?? 'the employee';
   const lines = useMemo(
@@ -321,6 +353,7 @@ function DecisionDialog({
             type="submit"
             form={formId}
             variant={verdict === 'approve' ? 'primary' : 'danger'}
+            disabled={status !== 'pending'}
           >
             {verdict === 'approve' ? 'Approve and apply' : 'Reject'}
           </Button>
@@ -328,6 +361,18 @@ function DecisionDialog({
       }
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-3">
+        {status !== 'pending' ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-line bg-surface-raised px-3.5 py-2.5 text-sm"
+          >
+            {status === 'expired'
+              ? 'This request has expired, so it can no longer be decided. Nothing was changed.'
+              : status === null
+                ? 'This request no longer exists.'
+                : `This request is already decided: ${APPROVAL_STATUS[status].label.toLowerCase()}.`}
+          </p>
+        ) : null}
         {error ? (
           <div
             role="alert"

@@ -1,9 +1,7 @@
-import type { AgentPresence } from '@/domain/rules/runInsight';
 import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
 import type { Tone } from '@/components/Badge';
 import {
   TASK_STATUS_LABELS,
-  type EmployeeWorkStatus,
   type NotificationType,
   type Priority,
   type ProjectCategory,
@@ -22,13 +20,6 @@ import {
  *   green  done
  *   grey   idle, to do, planning, archived
  */
-
-export const WORK_STATUS: Record<EmployeeWorkStatus, { label: string; tone: Tone }> = {
-  working: { label: 'Working', tone: 'accent' },
-  reviewing: { label: 'In review', tone: 'secondary' },
-  blocked: { label: 'Blocked', tone: 'danger' },
-  idle: { label: 'Available', tone: 'neutral' },
-};
 
 export const PROJECT_STATUS: Record<ProjectStatus, { label: string; tone: Tone }> = {
   planning: { label: 'Planning', tone: 'neutral' },
@@ -151,25 +142,4 @@ export function localNow(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
-/**
- * Phase 2.6: an employee's status as shown everywhere a roster appears — AI work
- * from the run store (running, waiting for the founder) and access (suspended)
- * take precedence over the task-derived status, because they are what the
- * employee is actually doing now.
- */
-export function displayStatus(
-  work: EmployeeWorkStatus,
-  agent: AgentPresence,
-): { label: string; tone: Tone; working: boolean } {
-  if (agent === 'running')
-    return { label: 'Working on an assignment', tone: 'accent', working: true };
-  if (agent === 'waiting_for_approval') {
-    return { label: 'Waiting for your approval', tone: 'warning', working: false };
-  }
-  if (agent === 'unavailable')
-    return { label: 'Unavailable (suspended)', tone: 'neutral', working: false };
-  if (agent === 'blocked') return { label: 'Blocked assignment', tone: 'danger', working: false };
-  return { ...WORK_STATUS[work], working: work === 'working' };
 }

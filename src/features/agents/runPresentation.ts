@@ -2,7 +2,9 @@ import type { Tone } from '@/components/Badge';
 import type {
   DeliverableStatus,
   PlanStepStatus,
+  Run,
   RunStatus,
+  RunStep,
   RunStepKind,
   RunStepStatus,
 } from '@/domain/types';
@@ -18,6 +20,13 @@ export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone; live: bo
   failed: { label: 'Failed', tone: 'danger', live: false },
   cancelled: { label: 'Cancelled', tone: 'neutral', live: false },
   timed_out: { label: 'Timed out', tone: 'warning', live: false },
+};
+
+/** R7.7: a run or assignment whose request expired: nothing is left to decide, it is about to end. */
+export const REQUEST_EXPIRED: { label: string; tone: Tone; live: boolean } = {
+  label: 'Request expired',
+  tone: 'neutral',
+  live: false,
 };
 
 export const STEP_KIND: Record<RunStepKind, string> = {
@@ -38,6 +47,24 @@ export const STEP_STATUS: Record<RunStepStatus, { label: string; tone: Tone }> =
   cancelled: { label: 'Withdrawn', tone: 'neutral' },
   expired: { label: 'Expired', tone: 'neutral' },
 };
+
+/**
+ * R7.7: a step's status as shown. Steps are a log: one that asked for a decision keeps
+ * saying so after it was given, or after the run ended. Only the open one asks; a request
+ * that expired says that, and an answered one reads as history (its answer is a later step).
+ */
+export function stepShown(
+  run: Pick<Run, 'steps' | 'endedAt'>,
+  step: RunStep,
+  requestExpired: boolean,
+): { label: string; tone: Tone } {
+  if (step.status !== 'awaiting_approval') return STEP_STATUS[step.status];
+  if (requestExpired) return STEP_STATUS.expired;
+  const latest = run.steps.filter((other) => other.executionId === step.executionId).at(-1);
+  return run.endedAt !== null || (step.executionId !== null && latest !== step)
+    ? { label: 'Asked you', tone: 'neutral' }
+    : STEP_STATUS.awaiting_approval;
+}
 
 /** Plan step states (Phase 2.4), written out. */
 export const PLAN_STEP_STATUS: Record<PlanStepStatus, { label: string; tone: Tone }> = {

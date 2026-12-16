@@ -11,3 +11,8 @@ export function useAppStatus<T>(selector: (state: AppState) => T): T {
 export function getAppStatus(): AppState {
   return appStore.getState();
 }
+
+/** Subscribe outside React (R1.1: workforce leadership). Returns an unsubscribe function. */
+export function subscribeAppStatus(listener: (state: AppState) => void): () => void {
+  return appStore.subscribe(listener);
+}

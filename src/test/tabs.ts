@@ -3,7 +3,9 @@ import { createSeedWorkspace, OFFICE_LAYOUT } from '@/domain/seed';
 import { USER_ACTOR, type ModelCall, type Run, type WorkspaceState } from '@/domain/types';
 import { createCommands } from '@/commands/createCommands';
 import { createWorkspaceLifecycle } from '@/commands/workspaceLifecycle';
-import { createLocalCoordinationHub } from '@/runtime/coordination';
+import { createPausableLocks } from '@/app/pausableLocks';
+import { err } from '@/domain/result';
+import { createLocalCoordinationHub, type RunCoordination } from '@/runtime/coordination';
 import {
   createProviderRegistry,
   ProviderError,
@@ -19,6 +21,7 @@ import type { StorageService } from '@/services/storage/types';
 import { INITIAL_APP_STATE, type AppState } from '@/stores/internal/appStore';
 import { DEPT, EMP } from './factories';
 import { createObservableRunCache, present, unwrap } from './harness';
+import type { FakePage } from './webLocks';
 
 /*
  * Phase 2.2: several TABS of one browser. Each tab has its own workspace in
@@ -79,6 +82,11 @@ export function browser(options: { disk?: StorageService } = {}) {
       retryDelaysMs?: readonly number[];
       /** This tab's view of the shared disk (e.g. a wrapper that can inject failures). */
       storage?: StorageService;
+      /** Issue #24: run locks through the app's own pausable Web Locks, on this fake page. */
+      page?: FakePage;
+      /** Awaited at the start of each check made under a lock (a slow disk). */
+      beforeSync?: () => Promise<void>;
+      now?: () => string;
     } = {},
   ) {
     let workspace: WorkspaceState = createSeedWorkspace();
@@ -98,7 +106,7 @@ export function browser(options: { disk?: StorageService } = {}) {
       };
     };
     let tab: Tab | null = null;
-    const clock = { now: () => new Date().toISOString() };
+    const clock = { now: options.now ?? (() => new Date().toISOString()) };
     const runCache = createObservableRunCache();
     const others = () => tabs.filter((other) => other !== tab && !other.closed);
     const lifecycle = createWorkspaceLifecycle({
@@ -142,14 +150,32 @@ export function browser(options: { disk?: StorageService } = {}) {
       isAvailable: () => app.phase.status === 'ready' && app.operation === null,
     });
     const handle = hub.tab({
-      sync: async (employeeId) =>
-        ['current', 'updated'].includes(await lifecycle.syncFromDisk()) &&
-        (await lifecycle.syncRuns({ employeeId })),
+      sync: async (employeeId) => {
+        await options.beforeSync?.();
+        return (
+          ['current', 'updated'].includes(await lifecycle.syncFromDisk()) &&
+          (await lifecycle.syncRuns({ employeeId }))
+        );
+      },
       persisted: async () => {
         await lifecycle.flush();
         return lifecycle.isPersisted();
       },
     });
+    // As in app/agentCoordination.ts and app/agentRuntime.ts.
+    const pausable = options.page
+      ? createPausableLocks(options.page.manager, [options.page.lifecycle])
+      : null;
+    const coordination: RunCoordination = pausable
+      ? {
+          ...handle.coordination,
+          tryExclusive: (employeeId, fn, waitMs) =>
+            pausable.tryExclusive(`agent:${employeeId}`, fn, waitMs),
+          whenFree: (employeeId, fn) => pausable.whenFree(`agent:${employeeId}`, fn),
+          sync: async (employeeId) =>
+            (await handle.coordination.sync(employeeId)) && !pausable.lost(),
+        }
+      : handle.coordination;
     const provider: ModelProvider = {
       id: 'test-double',
       label: 'Test double',
@@ -166,7 +192,13 @@ export function browser(options: { disk?: StorageService } = {}) {
       readerFor: bound.readerFor,
       configFor: (employeeId) => workspace.agentConfigs[employeeId],
       providers: createProviderRegistry([provider]),
-      runs: bound.runRecorder,
+      runs: {
+        ...bound.runRecorder,
+        record: (run) =>
+          pausable?.lost()
+            ? err({ code: 'workspace_unavailable', message: 'This page was put away.' })
+            : bound.runRecorder.record(run),
+      },
       onWorkspaceChange: (listener) => {
         const stopWorkspace = subscribe(listener);
         const stopRuns = runCache.subscribe(listener);
@@ -181,7 +213,7 @@ export function browser(options: { disk?: StorageService } = {}) {
         app.save.state !== 'error' &&
         app.runSave.state !== 'error' &&
         app.runStore.state === 'ready',
-      coordination: handle.coordination,
+      coordination,
       retryDelaysMs: options.retryDelaysMs ?? [],
     });
     tab = {

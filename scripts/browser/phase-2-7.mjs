@@ -80,13 +80,32 @@ const works = (summary, extra = {}) =>
   ]);
 
 /* ───────── Tabs ───────── */
+/**
+ * R1.1 diagnostics: a timeline of this tab's Web Lock requests (survives nothing:
+ * a reload starts a new one), printed when a wait times out.
+ */
+const LOCK_LOG = `(() => {
+  if (!navigator.locks) return;
+  const log = (window.__lockLog = []);
+  const t = () => Math.round(performance.now());
+  const request = navigator.locks.request.bind(navigator.locks);
+  navigator.locks.request = (name, ...rest) => {
+    const callback = rest.pop();
+    const id = log.length;
+    log.push([t(), 'request', name, id]);
+    return request(name, ...rest, async (lock) => {
+      log.push([t(), lock ? 'granted' : 'not-granted', name, id]);
+      try { return await callback(lock); } finally { log.push([t(), 'released', name, id]); }
+    });
+  };
+})();`;
 const openTab = async (path = '/') => {
   const target = await (
-    await fetch(`http://127.0.0.1:${cdpPort}/json/new?${encodeURIComponent(origin + path)}`, {
-      method: 'PUT',
-    })
+    await fetch(`http://127.0.0.1:${cdpPort}/json/new?about:blank`, { method: 'PUT' })
   ).json();
   const page = await connect(target.webSocketDebuggerUrl);
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: LOCK_LOG });
+  await page.send('Page.navigate', { url: origin + path });
   const a = app(page, origin, outDir);
   await a.viewport(1280);
   await page.waitFor(
@@ -115,6 +134,47 @@ const inApp = (tab, body) =>
     ${body}
   })()`);
 const ws = (tab, expression) => tab.a.workspace(expression);
+/** R1/R1.1 diagnostics: which tab leads, what each tab sees and saves. */
+const diagnoseTabs = async (when) => {
+  for (const [label, other] of [
+    ['A', typeof A === 'undefined' ? null : A],
+    ['B', typeof B === 'undefined' ? null : B],
+  ]) {
+    if (!other) continue;
+    const seen = await other.page
+      .evaluate(
+        `(async () => { const { getWorkspace } = await import('/src/stores/workspace.ts'); const { getRuns } = await import('/src/stores/runs.ts');
+          const { deriveWorkforceEvents } = await import('/src/domain/rules/workforceEvents.ts');
+          const { getAppStatus } = await import('/src/stores/appStatus.ts'); const st = getAppStatus();
+          const leadership = await import('/src/app/workforce.ts').then((m) => m.workforceLeadership?.status()).catch(() => null);
+          const locks = navigator.locks ? await navigator.locks.query() : null; const w = getWorkspace();
+          return JSON.stringify({ url: location.pathname, visibility: document.visibilityState,
+            role: leadership ? leadership.role + (leadership.reason ? ': ' + leadership.reason : '') : null,
+            save: [st.save.state, st.save.kind ?? '', st.runSave.state],
+            plans: w.plans.map((p) => p.id.slice(0, 12) + ':' + p.status),
+            heading: (document.querySelector('main h1')?.textContent ?? '').slice(0, 60),
+            leaderLockHeldBy: locks?.held.filter(l => l.name === 'project-hq:workforce-leader').map(l => l.clientId) ?? null,
+            leaderLockPending: locks?.pending.filter(l => l.name === 'project-hq:workforce-leader').map(l => l.clientId) ?? null,
+            lockLog: (window.__lockLog ?? []).filter(e => e[2] === 'project-hq:workforce-leader'),
+            notificationKeys: w.notifications.map(n => n.key).filter(Boolean).slice(-6),
+            derivedNow: deriveWorkforceEvents(w, getRuns(), new Date().toISOString().slice(0, 10)).map(e => e.key).slice(-6) }); })()`,
+      )
+      .catch((error) => `? ${String(error).slice(0, 200)}`);
+    console.log(`  tab ${label} at ${when}: ${seen}`);
+  }
+};
+// Any failure (not only `until` timeouts) prints both tabs' state before exiting.
+let diagnosed = false;
+const onFatal = (error) => {
+  if (diagnosed) return;
+  diagnosed = true;
+  void diagnoseTabs('failure').finally(() => {
+    console.error(error);
+    process.exit(1);
+  });
+};
+process.on('uncaughtException', onFatal);
+process.on('unhandledRejection', onFatal);
 const until = async (tab, expression, timeout = 20000) => {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -133,6 +193,7 @@ const until = async (tab, expression, timeout = 20000) => {
       console.log(
         `  runs at timeout: ${runs}; model requests so far: ${String(chats.length)}; queue left: ${String(queue.length)}`,
       );
+      await diagnoseTabs('timeout');
       throw new Error(`Timed out waiting for: ${expression}`);
     }
     await sleep(150);
@@ -337,14 +398,19 @@ check(
     scene.emp_alex_morgan?.bubble !== 'bubble.working' &&
     !scene.emp_sarah_chen?.typing,
 );
-await A.a.click(
-  A.a.button('Ryan Miller', `document.querySelector('aside[aria-label="Office inspector"]')`),
-);
+// R5: workload and assignments are in the profile's Work tab; the waiting proposal
+// is in the one readiness block (Overview).
+await A.a.openProfile('Ryan Miller', 'Work');
 await A.page.waitFor(`document.body.innerText.includes('Launch requirements')`);
+const workTab = await text(A);
+await A.a.click(
+  `[...${A.a.PROFILE}.querySelectorAll('[role=tab]')].find(t => t.textContent.trim() === 'Overview')`,
+);
+await sleep(400);
 check(
-  'clicking an employee shows workload, department, current assignment and the waiting proposal',
-  (await text(A)).includes('Waiting for you') &&
-    (await text(A)).includes('1 proposal waiting for you'),
+  'the employee profile shows workload, current assignment and the waiting proposal',
+  workTab.includes('Waiting for you') &&
+    (await text(A)).includes('One proposal of theirs is waiting for your decision.'),
 );
 await shoot(A, 'office-coordinated-1280');
 

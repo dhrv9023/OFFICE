@@ -106,7 +106,40 @@ const until = async (tab, expression, timeout = 15000) => {
       )
       .catch(() => false);
     if (value) return;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for: ${expression}`);
+    if (Date.now() > deadline) {
+      // R1.1 diagnostics: what each open tab saw, saved and ran.
+      // Tabs declared later in the script are not readable yet: guard each one.
+      const tabOrNull = (get) => {
+        try {
+          return get();
+        } catch {
+          return null;
+        }
+      };
+      for (const [label, other] of [
+        ['A', tabOrNull(() => A)],
+        ['B', tabOrNull(() => B)],
+        ['C', tabOrNull(() => C)],
+      ]) {
+        if (!other) continue;
+        const seen = await other.page
+          .evaluate(
+            `(async () => { const { getRuns } = await import('/src/stores/runs.ts'); const { getAppStatus } = await import('/src/stores/appStatus.ts');
+              const { getWorkspace } = await import('/src/stores/workspace.ts'); const st = getAppStatus(); const w = getWorkspace();
+              const role = await import('/src/app/workforce.ts').then((m) => m.workforceLeadership?.status().role).catch(() => null);
+              const run = getRuns().at(-1);
+              const q = navigator.locks ? await navigator.locks.query() : { held: [], pending: [] };
+              const agentLocks = { held: q.held.filter((l) => l.name.startsWith('project-hq:agent:')).map((l) => l.name.slice(17)),
+                pending: q.pending.filter((l) => l.name.startsWith('project-hq:agent:')).map((l) => l.name.slice(17)) };
+              return JSON.stringify({ visibility: document.visibilityState, role, save: [st.save.state, st.save.kind ?? '', st.runSave.state],
+                lastRun: run ? [run.status, run.error?.code ?? null, run.steps.slice(-3).map((s) => s.kind + ':' + s.status)] : null,
+                lastApproval: w.approvals.at(-1) ? [w.approvals.at(-1).status, w.approvals.at(-1).decisionNote ?? null] : null, agentLocks }); })()`,
+          )
+          .catch((error) => `? ${String(error).slice(0, 150)}`);
+        console.log(`  tab ${label} at timeout: ${seen}`);
+      }
+      throw new Error(`Timed out waiting for: ${expression}`);
+    }
     await sleep(150);
   }
 };
@@ -193,11 +226,8 @@ check(
 );
 await A.a.go('/office');
 await A.page.waitFor('window.__projectHqOffice?.state()', 20000);
-await A.a.click(
-  A.a.button('Alex Morgan', `document.querySelector('aside[aria-label="Office inspector"]')`),
-);
-await A.page.waitFor(`document.body.innerText.includes('Configure')`);
-await A.a.click(A.a.button('Configure'));
+await A.a.openProfile('Alex Morgan', 'Settings'); // R5: AI configuration is in Settings
+await A.a.click(A.a.button('Configure AI'));
 await A.page.waitFor(`document.body.innerText.includes('Below the recommended')`);
 check(
   'the configuration shows that limits are below the recommended values, with the evidence',
@@ -266,10 +296,18 @@ check(
 await A.a.click(
   A.a.button('Alex Morgan', `document.querySelector('aside[aria-label="Office inspector"]')`),
 );
-await A.page.waitFor(`document.body.innerText.includes('Now: Waiting for your approval')`);
+// R5: the employee card, from the run and approval records.
+await A.page.waitFor(
+  `document.querySelector('[data-employee-card] [data-employee-now="waiting_for_approval"]')`,
+);
 check(
-  'the employee panel shows the live assignment and the waiting proposal',
-  (await text(A)).includes('1 proposal waiting for you'),
+  'the employee card shows the run waiting and that a proposal needs the founder',
+  (await A.page.evaluate(`document.querySelector('[data-employee-card]').innerText`)).includes(
+    'Needs you',
+  ) &&
+    (await A.page.evaluate(
+      `Boolean([...document.querySelectorAll('[data-employee-card] a')].find(l => l.textContent.includes('Review request')))`,
+    )),
 );
 await shoot(A, 'office-employee-waiting-1280');
 

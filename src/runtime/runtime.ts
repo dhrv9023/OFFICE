@@ -28,6 +28,7 @@ import {
   validatePlanDraft,
   type PlanToolInfo,
 } from '@/domain/rules/plans';
+import { continuable } from '@/domain/rules/runs';
 import { createLocalCoordination, type RunCoordination } from './coordination';
 import { validateProposal } from './proposal';
 import {
@@ -232,28 +233,8 @@ const NOT_RUN = {
     'Not run: an earlier action in the same turn is waiting for the founder. Propose it again later if it is still needed.',
 } as const;
 
-/**
- * Whether an assignment can be continued (Phase 2.6): it ended without
- * finishing. A run still waiting for the founder is not ended.
- */
-export function continuable(run: Run): { ok: true } | { ok: false; reason: string } {
-  if (!isTerminalRunStatus(run.status)) {
-    return { ok: false, reason: 'The run has not ended yet. Stop it first, or wait for it.' };
-  }
-  if (run.origin !== 'instruction') {
-    return {
-      ok: false,
-      reason: 'Only assignments can be continued. Reply in Talk, or retry the failed action.',
-    };
-  }
-  const finished =
-    run.status === 'completed' &&
-    (run.deliverable === null || run.deliverable.status === 'completed');
-  if (finished) {
-    return { ok: false, reason: 'The assignment finished; there is nothing to continue.' };
-  }
-  return { ok: true };
-}
+/** R7.5: the rule lives in the domain, so the run page offers exactly what is accepted here. */
+export { continuable };
 
 /**
  * The founder's role brief for an employee (Phase 2.6), as the model reads it.

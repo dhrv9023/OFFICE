@@ -1,7 +1,7 @@
 import { ArrowRight, Building2, PencilLine, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { ROUTES } from '@/app/navigation';
+import { employeeProfilePath, ROUTES } from '@/app/navigation';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/Button';
 import { buttonClasses } from '@/components/buttonStyles';
@@ -11,7 +11,10 @@ import { DepartmentMark } from '@/components/Marks';
 import { Page, Section } from '@/components/Page';
 import type { EmployeeId } from '@/domain/ids';
 import type { Department, WorkspaceState } from '@/domain/types';
-import { TASK_STATUS, WORK_STATUS } from '@/features/common/presentation';
+import { TASK_STATUS } from '@/features/common/presentation';
+import { useWorkforceActivity } from '@/features/common/useWorkforceActivity';
+import { ACTIVITY_STATUS, activityCounts } from '@/features/common/workforceActivity';
+import type { ActivityState } from '@/domain/rules/employeeActivity';
 import { EmployeeStatus } from '@/features/common/EmployeeStatus';
 import { useTaskLink } from '@/features/tasks/taskLink';
 import {
@@ -22,7 +25,7 @@ import {
 import { useWorkspace } from '@/stores/workspace';
 import { AccessDialog } from './AccessDialog';
 import { RenameEmployeeDialog } from './RenameEmployeeDialog';
-import { FOCUS_LABEL, focusOf, statusBreakdown, workloadOf, type Focus } from './workforce';
+import { FOCUS_LABEL, focusOf, workloadOf, type Focus } from './workforce';
 import { MIN_WORKLOAD_SCALE, WorkloadBar } from './WorkloadBar';
 
 /** The workforce: who works here, what each person is doing, and how loaded they are. */
@@ -152,17 +155,40 @@ function buildView(workspace: WorkspaceState) {
   };
 }
 
-const BAR: Record<string, string> = {
-  working: 'bg-accent',
-  reviewing: 'bg-secondary',
-  blocked: 'bg-danger',
-  idle: 'bg-line-strong',
+/** R7.3: one colour per shown state (the office markers' meaning). */
+const BAR: Record<ActivityState, string> = {
+  running: 'bg-accent',
+  assigned: 'bg-info',
+  waiting_for_approval: 'bg-warning',
+  failed: 'bg-danger',
+  blocked: 'bg-warning',
+  in_meeting: 'bg-secondary',
+  suspended: 'bg-line-strong',
+  available: 'bg-line-strong',
 };
+/** Display order of the breakdown: what is happening first, then what needs you. */
+const BREAKDOWN: readonly ActivityState[] = [
+  'running',
+  'assigned',
+  'in_meeting',
+  'waiting_for_approval',
+  'failed',
+  'blocked',
+  'suspended',
+  'available',
+];
 
 function WorkforceOverview({ view }: { view: View }) {
-  const breakdown = statusBreakdown(view.people.map((person) => person.summary.status));
+  const counts = activityCounts(
+    useWorkforceActivity(),
+    view.people.map((person) => person.summary.employee.id),
+  );
+  // Every state is listed when someone is in it; "Working" counts AI runs executing.
+  const breakdown = BREAKDOWN.map((status) => ({ status, count: counts.byState[status] })).filter(
+    (entry) => entry.count > 0 || entry.status === 'running' || entry.status === 'available',
+  );
   const total = view.people.length;
-  const working = breakdown.find((entry) => entry.status === 'working')?.count ?? 0;
+  const working = counts.working;
 
   return (
     <Card aria-labelledby="overview-heading" className="p-5">
@@ -199,7 +225,7 @@ function WorkforceOverview({ view }: { view: View }) {
             {breakdown.map((entry) => (
               <li key={entry.status} className="flex items-center gap-2">
                 <span aria-hidden="true" className={cn('size-2 rounded-full', BAR[entry.status])} />
-                <span className="text-muted">{WORK_STATUS[entry.status].label}</span>
+                <span className="text-muted">{ACTIVITY_STATUS[entry.status].label}</span>
                 <span className="font-medium tabular-nums">{entry.count}</span>
               </li>
             ))}
@@ -275,7 +301,7 @@ function EmployeeCard({
   onRename: () => void;
   onAccess: () => void;
 }) {
-  const { employee, department, status } = person.summary;
+  const { employee, department } = person.summary;
   const { focus, workload } = person;
   const { open } = useTaskLink();
   const nameId = `${employee.id}-name`;
@@ -317,15 +343,16 @@ function EmployeeCard({
             id={nameId}
             className="text-lg leading-snug font-semibold tracking-[-0.01em] break-words"
           >
-            {employee.name}
+            {/* R5: the name opens their profile. */}
+            <Link
+              to={employeeProfilePath(employee.id)}
+              className="rounded-sm transition-colors hover:text-accent-strong hover:underline"
+            >
+              {employee.name}
+            </Link>
           </h3>
           <p className="mt-0.5 text-sm break-words text-muted">{employee.role}</p>
-          <EmployeeStatus
-            employeeId={employee.id}
-            status={status}
-            variant="pill"
-            className="mt-2 -ml-0.5"
-          />
+          <EmployeeStatus employeeId={employee.id} variant="pill" className="mt-2 -ml-0.5" />
         </div>
       </header>
 

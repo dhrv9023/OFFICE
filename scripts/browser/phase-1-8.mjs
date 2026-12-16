@@ -197,12 +197,12 @@ for (const [theme, width] of [
 await a.viewport(1440);
 await a.go('/approvals');
 check(
-  'the sidebar shows 3 pending approvals',
+  'Needs you shows 3 pending approvals (R4: was the sidebar badge)',
   (
     await page.evaluate(
-      `[...document.querySelectorAll('nav a')].find(l => l.textContent.includes('Approvals'))?.textContent`,
+      `[...document.querySelectorAll('nav[aria-label="Main"] button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith('Needs you'))?.getAttribute('aria-label')`,
     )
-  ).includes('3'),
+  ).startsWith('Needs you: 3 items need you'),
 );
 const approveCard = (summary, verb) =>
   `[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('${verb}') && b.closest('li')?.textContent.includes(${JSON.stringify(summary)}))`;
@@ -335,10 +335,12 @@ check(
   'approvals, executions and access survive a reload',
   persisted.approvals === 3 && persisted.executions === 7 && persisted.ryan === 'active',
 );
-await a.click(a.button('Notifications'));
+await a.click(
+  "[...document.querySelectorAll('nav[aria-label=\"Main\"] button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith('Needs you'))",
+);
 await sleep(400);
 await a.click(
-  `[...document.querySelectorAll('li button')].find(b => b.textContent.includes('Review request'))`,
+  `[...document.querySelectorAll('[aria-label="Updates"] li button')].find(b => b.textContent.includes('Review request'))`,
 );
 await sleep(600);
 check(

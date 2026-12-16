@@ -21,11 +21,11 @@ import { OFFICE_LAYOUT } from '@/domain/seed';
 import type { Room, WorkspaceState } from '@/domain/types';
 
 import { EmployeeStatus } from '@/features/common/EmployeeStatus';
-import { useAgentPresence } from '@/features/common/useAgentPresence';
-import { displayStatus } from '@/features/common/presentation';
+import { useWorkforceActivity } from '@/features/common/useWorkforceActivity';
+import { activityCounts } from '@/features/common/workforceActivity';
 import { selectEmployeeSummaries, type EmployeeSummary } from '@/stores/selectors';
 import { useWorkspace } from '@/stores/workspace';
-import { EmployeeProfile } from './EmployeeProfile';
+import { EmployeeCard } from '@/features/employees/EmployeeCard';
 import { Header, IconTile, Section, Stat } from './inspectorParts';
 import { MeetingRoomPanel } from './MeetingRoomPanel';
 import { Kbd } from './OfficeCanvas';
@@ -63,7 +63,7 @@ export function OfficeInspector({
   return (
     <aside
       aria-label="Office inspector"
-      className={cn('flex min-h-0 flex-col overflow-y-auto bg-surface', className)}
+      className={cn('flex flex-col overflow-y-auto bg-surface', className)}
     >
       {active ? (
         <>
@@ -109,10 +109,13 @@ function Overview({
   onSelectEmployee: (employeeId: EmployeeId) => void;
 }) {
   const room = OFFICE_LAYOUT.rooms.find((candidate) => candidate.id === roomId) ?? null;
-  const agentOf = useAgentPresence();
-  const working = team.filter(
-    (member) => displayStatus(member.status, agentOf(member.employee.id)).working,
-  ).length;
+  // R7.3: the same rule as the office markers. "Working" = an AI run executing.
+  const counts = activityCounts(
+    useWorkforceActivity(),
+    team.map((member) => member.employee.id),
+  );
+  const working = counts.working;
+  const assigned = counts.byState.assigned;
   const upcoming = Object.values(workspace.meetings).filter(
     (meeting) => meeting.status === 'scheduled',
   ).length;
@@ -150,9 +153,11 @@ function Overview({
         ) : null}
       </Section>
 
-      <Section title={`Team · ${working} of ${team.length} working`}>
+      <Section
+        title={`Team · ${String(working)} of ${String(team.length)} working${assigned > 0 ? ` · ${String(assigned)} assigned` : ''}`}
+      >
         <ul className="-mx-2 flex flex-col">
-          {team.map(({ employee, department, status }) => (
+          {team.map(({ employee, department }) => (
             <li key={employee.id}>
               <button
                 type="button"
@@ -166,7 +171,7 @@ function Overview({
                   <span className="block truncate text-sm font-medium">{employee.name}</span>
                   <span className="block truncate text-xs text-muted">{employee.role}</span>
                 </span>
-                <EmployeeStatus employeeId={employee.id} status={status} />
+                <EmployeeStatus employeeId={employee.id} />
               </button>
             </li>
           ))}
@@ -256,7 +261,7 @@ function Preview({
               {member.employee.role} · {member.department?.name}
             </p>
           </div>
-          <EmployeeStatus employeeId={member.employee.id} status={member.status} />
+          <EmployeeStatus employeeId={member.employee.id} />
         </div>
       );
     }
@@ -288,7 +293,8 @@ function Detail({
     case 'employee': {
       const member = team.find((item) => item.employee.id === target.employeeId);
       return member ? (
-        <EmployeeProfile member={member} team={team} workspace={workspace} />
+        // R5: the quick card; the full profile is one tap away from it.
+        <EmployeeCard member={member} workspace={workspace} variant="docked" />
       ) : (
         <Section>
           <p className="text-sm text-muted">This person no longer works here.</p>
@@ -344,11 +350,11 @@ function RoomDetails({
         <>
           <Section title={`People · ${people.length}`}>
             <ul className="flex flex-col gap-2">
-              {people.map(({ employee, status }) => (
+              {people.map(({ employee }) => (
                 <li key={employee.id} className="flex items-center gap-3 text-sm">
                   <Avatar avatarId={employee.avatarId} color={department.color} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{employee.name}</span>
-                  <EmployeeStatus employeeId={employee.id} status={status} />
+                  <EmployeeStatus employeeId={employee.id} />
                 </li>
               ))}
             </ul>

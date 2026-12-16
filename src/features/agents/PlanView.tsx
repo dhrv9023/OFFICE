@@ -1,15 +1,24 @@
 import { Badge } from '@/components/Badge';
 import { planStatus } from '@/domain/rules/plans';
 import type { ExecutionPlan } from '@/domain/types';
-import { PLAN_STATUS, PLAN_STEP_STATUS, toolLabel } from './runPresentation';
+import { PLAN_STATUS, PLAN_STEP_STATUS, REQUEST_EXPIRED, toolLabel } from './runPresentation';
 
 /**
  * An employee's execution plan (Phase 2.4), as recorded: every step with its
  * state, what it may use, whether its changes need you, and how it ended. The
  * plan's status is derived from its steps; nothing here is estimated.
  */
-export function PlanView({ plan }: { plan: ExecutionPlan }) {
-  const status = PLAN_STATUS[planStatus(plan)];
+export function PlanView({
+  plan,
+  requestExpired = false,
+}: {
+  plan: ExecutionPlan;
+  /** R7.7: the request it waits for expired, so it no longer waits for the founder. */
+  requestExpired?: boolean;
+}) {
+  const overall = planStatus(plan);
+  const status =
+    requestExpired && overall === 'waiting_for_approval' ? REQUEST_EXPIRED : PLAN_STATUS[overall];
   const finished = plan.steps.filter((step) =>
     ['completed', 'failed', 'skipped', 'cancelled'].includes(step.status),
   ).length;
@@ -26,7 +35,10 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
       <p className="mt-1.5 text-sm break-words">{plan.objective}</p>
       <ol className="mt-2 flex flex-col gap-2">
         {plan.steps.map((step, index) => {
-          const state = PLAN_STEP_STATUS[step.status];
+          const state =
+            requestExpired && step.status === 'awaiting_approval'
+              ? REQUEST_EXPIRED
+              : PLAN_STEP_STATUS[step.status];
           return (
             <li
               key={step.id}

@@ -29,12 +29,39 @@ export interface WorkforceDeps {
   readonly notify: (
     input: NotifyInput,
   ) => DomainResult<{ notification: Notification; duplicate: boolean }>;
+  /** Milliseconds clock for retry timing (R1.1). Defaults to `Date.now`. */
+  readonly now?: () => number;
+  /**
+   * How long an assignment that could not start waits before it is tried again
+   * without any other change (R1.1). Defaults to `REFUSED_RETRY_MS`.
+   */
+  readonly retryAfterMs?: number;
 }
+
+/**
+ * R1.1: an assignment that could not start is retried after this long even if
+ * nothing else changes, so a transient failure (storage briefly unavailable, the
+ * provider service restarting) cannot strand it. Its notification is keyed by the
+ * error, so a repeated failure does not notify twice.
+ */
+export const REFUSED_RETRY_MS = 30_000;
 
 export function createWorkforceDriver(deps: WorkforceDeps) {
   const inFlight = new Set<string>();
-  /** Assignments that could not start (not configured, not permitted); retried after a change. */
-  const refused = new Set<string>();
+  const now = deps.now ?? (() => Date.now());
+  const retryAfterMs = deps.retryAfterMs ?? REFUSED_RETRY_MS;
+  /**
+   * Assignments that could not start (not configured, not permitted, storage
+   * unavailable), with when: retried after a change, or after `retryAfterMs`.
+   */
+  const refused = new Map<string, number>();
+  const isRefused = (key: string): boolean => {
+    const at = refused.get(key);
+    if (at === undefined) return false;
+    if (now() - at < retryAfterMs) return true;
+    refused.delete(key);
+    return false;
+  };
 
   return {
     /** Starts every assignment that may start now. Resolves when the requested starts settle. */
@@ -45,7 +72,7 @@ export function createWorkforceDriver(deps: WorkforceDeps) {
       for (const plan of state.plans) {
         for (const assignment of startableAssignments(plan, state, runs)) {
           const key = `${plan.id}:${assignment.id}`;
-          if (inFlight.has(key) || refused.has(key)) continue;
+          if (inFlight.has(key) || isRefused(key)) continue;
           inFlight.add(key);
           starts.push(
             deps
@@ -54,9 +81,10 @@ export function createWorkforceDriver(deps: WorkforceDeps) {
               })
               .then((result) => {
                 // Busy (another run of theirs): picked up on a later change. Anything else
-                // is told to the founder once, and not retried until something changes.
+                // is told to the founder once (keyed), and retried after a change or
+                // after `retryAfterMs` (R1.1).
                 if (!result.ok && result.error.code !== 'run_conflict') {
-                  refused.add(key);
+                  refused.set(key, now());
                   deps.notify({
                     key: `assignment-not-started:${key}:${result.error.code}`,
                     type: 'warning',

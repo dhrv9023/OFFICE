@@ -12,7 +12,7 @@ import { getWorkspace } from '@/stores/workspace';
 import { DEPT, EMP } from '@/test/factories';
 import { present, unwrap } from '@/test/harness';
 import { freshWorkspace } from '@/test/render';
-import { OfficePage } from '@/features/office/OfficePage';
+import { EmployeeProfilePage } from '@/features/employees/EmployeeProfilePage';
 import { ApprovalsPage } from '@/features/approvals/ApprovalsPage';
 import { getRuns } from '@/stores/runs';
 
@@ -112,6 +112,10 @@ vi.mock('@/game/createGame', () => ({
       setViewModel: vi.fn(),
       zoomBy: vi.fn(),
       setVirtualDirection: vi.fn(),
+      setPaused: vi.fn(),
+      setViewportInset: vi.fn(),
+      focusEmployee: vi.fn(() => true),
+      recenter: vi.fn(),
       setBackdrop: vi.fn(),
       select: vi.fn(),
       destroy: vi.fn(),
@@ -143,23 +147,17 @@ beforeEach(async () => {
   await freshWorkspace();
 });
 
-async function openAlex() {
-  const router = createMemoryRouter([{ path: '/office', element: <OfficePage /> }], {
-    initialEntries: ['/office'],
-  });
+/**
+ * R5: Alex's profile on one of its tabs (Instruct is in Work, the conversation in
+ * Talk, AI configuration in Settings). Before R5 these were panels of the office
+ * inspector; the screens and commands are the same.
+ */
+function openAlex(tab: 'work' | 'talk' | 'settings' = 'work') {
+  const router = createMemoryRouter(
+    [{ path: '/employees/:employeeId', element: <EmployeeProfilePage /> }],
+    { initialEntries: [`/employees/${EMP.alex}?tab=${tab}`] },
+  );
   render(<RouterProvider router={router} />);
-  await waitFor(() => {
-    expect(games.length).toBeGreaterThan(0);
-  });
-  const game = present(games.at(-1));
-  act(() => {
-    game.bus.emit('scene.ready', { sceneKey: 'OfficeScene' });
-    game.bus.emit('interaction.activate', {
-      target: { kind: 'employee', employeeId: EMP.alex },
-      label: 'Alex Morgan',
-      source: 'keyboard',
-    });
-  });
 }
 
 function enableAlex(askFirst = false) {
@@ -197,12 +195,17 @@ function enableAlex(askFirst = false) {
 
 describe('AI employee screens', () => {
   it('explains plainly why a disabled, unconfigured employee cannot run', async () => {
-    await openAlex();
-    fireEvent.click(screen.getByRole('button', { name: 'Instruct' }));
-    const note = await screen.findByText('Alex Morgan cannot run yet');
-    expect(note.parentElement).toHaveTextContent('AI access is disabled.');
-    expect(note.parentElement).toHaveTextContent('No AI provider and model are configured.');
+    openAlex();
+    await screen.findByText('Alex Morgan cannot run yet');
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+    // R5: the reasons are given once, in the profile's readiness block, each with its action.
+    fireEvent.click(screen.getByRole('button', { name: 'See what is missing' }));
+    const readiness = screen.getByRole('region', { name: 'Readiness' });
+    expect(readiness).toHaveTextContent('Cannot receive AI work yet');
+    expect(readiness).toHaveTextContent('AI access is disabled.');
+    expect(readiness).toHaveTextContent('No AI provider and model are configured.');
+    expect(within(readiness).getByRole('button', { name: 'Manage AI access' })).toBeTruthy();
+    expect(within(readiness).getByRole('button', { name: 'Configure AI' })).toBeTruthy();
   });
 
   it('runs an instruction for real: reads, proposes, waits for approval, resumes and reports', async () => {
@@ -227,8 +230,7 @@ describe('AI employee screens', () => {
         ]),
       () => respond([], 'I created the frontend task after your approval.'),
     );
-    await openAlex();
-    fireEvent.click(screen.getByRole('button', { name: 'Instruct' }));
+    openAlex();
     fireEvent.change(await screen.findByRole('textbox', { name: 'What should Alex Morgan do?' }), {
       target: { value: 'Review the active project and create the next task.' },
     });
@@ -289,8 +291,7 @@ describe('AI employee screens', () => {
       () => respond([call('read_messages')]),
       () => respond([], 'One project is active: Website relaunch.'),
     );
-    await openAlex();
-    fireEvent.click(screen.getByRole('button', { name: 'Talk' }));
+    openAlex('talk');
     const box = await screen.findByRole('textbox', { name: 'Message to Alex Morgan' });
     await waitFor(() => {
       expect(box).toBeEnabled();
@@ -306,8 +307,8 @@ describe('AI employee screens', () => {
 
   it('saves the AI configuration through the founder-only command, with its validation', async () => {
     unwrap(commands.updateAccessProfile(USER_ACTOR, { employeeId: EMP.alex, status: 'active' }));
-    await openAlex();
-    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
+    openAlex('settings');
+    fireEvent.click(screen.getByRole('button', { name: 'Configure AI' }));
     const dialog = await screen.findByRole('dialog', { name: 'AI configuration for Alex Morgan' });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Provider' }), {
       target: { value: 'gemini' },

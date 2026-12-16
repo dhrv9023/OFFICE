@@ -1,5 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
-import { Link, useParams } from 'react-router';
+import { useEffect, useMemo } from 'react';
+import { Link, useLocation, useParams } from 'react-router';
 import { ROUTES } from '@/app/navigation';
 import { Badge } from '@/components/Badge';
 import { Card } from '@/components/Card';
@@ -7,17 +8,22 @@ import { EmptyState } from '@/components/EmptyState';
 import { Page } from '@/components/Page';
 import { RelativeTime } from '@/components/time';
 import type { RunId } from '@/domain/ids';
-import { claimedChanges } from '@/domain/rules/claims';
-import { executionEntityIds } from '@/domain/rules/runInsight';
-import type { Execution, Run } from '@/domain/types';
+import { runContext } from '@/domain/rules/runContext';
+import { classifyRunFailure } from '@/domain/rules/runInsight';
+import { RUN_LIMITS, type Run } from '@/domain/types';
 import { PlanView } from '@/features/agents/PlanView';
-import { STEP_KIND, STEP_STATUS, toolLabel } from '@/features/agents/runPresentation';
-import { APPROVAL_STATUS } from '@/features/approvals/statusLabels';
+import { STEP_KIND, stepShown, toolLabel } from '@/features/agents/runPresentation';
+import { waitsOnExpired } from '@/domain/rules/runs';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { useRuns } from '@/stores/runs';
 import { useWorkspace } from '@/stores/workspace';
 import { EntityRef } from './EntityRef';
 import { RunActivity } from './RunActivity';
+import { RunContext } from './RunContext';
 import { RunFailure } from './RunFailure';
+import { useRunRecovery } from './recoveryActions';
+import { RunReport } from './RunReport';
+import { REPORT_ID } from './reportLink';
 
 /**
  * One run, for the founder (Phase 2.6): what it is doing or why it stopped,
@@ -31,6 +37,24 @@ export function RunDetailPage() {
   const run = useRuns((runs) => runs.find((item) => item.id === (runId as RunId)));
   const employee = useWorkspace((state) => (run ? state.employees[run.employeeId] : undefined));
   const continuation = useRuns((runs) => runs.find((item) => item.continuesRunId === runId));
+  const { hash } = useLocation();
+  const approvals = useWorkspace((state) => state.approvals);
+  const now = useApprovalNow();
+  const expired = run !== undefined && waitsOnExpired(run, approvals, now);
+  const found = run !== undefined;
+
+  // R7.6: a link to the report lands on it. After the sheet has taken the focus (SheetHost).
+  useEffect(() => {
+    if (!found || hash !== `#${REPORT_ID}`) return;
+    const frame = requestAnimationFrame(() => {
+      const report = document.getElementById(REPORT_ID);
+      report?.scrollIntoView({ block: 'start' });
+      report?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [found, hash, runId]);
 
   if (!run) {
     return (
@@ -38,7 +62,7 @@ export function RunDetailPage() {
         <EmptyState
           icon={ArrowLeft}
           title="Run not found"
-          description="It may have been removed with older history, or the link is wrong."
+          description={`It may have been removed with older history (the latest ${String(RUN_LIMITS.kept)} runs are kept), or the link is wrong. Nothing is rebuilt from other records.`}
         />
         <Link
           to={ROUTES.runs}
@@ -99,21 +123,19 @@ export function RunDetailPage() {
         </p>
 
         {/* Why it stopped comes first: it is what the founder opens a failed run for. */}
-        <RunFailure run={run} />
+        <FailureInspection run={run} />
 
         <Card className="p-4">
           <RunActivity run={run} />
         </Card>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Said run={run} />
-          <Executed run={run} />
-        </div>
+        <RunReport run={run} variant="page" />
+        <WorkContext run={run} />
 
         {run.plan ? (
           <Card className="p-4">
             <h2 className="text-sm font-semibold">Plan</h2>
-            <PlanView plan={run.plan} />
+            <PlanView plan={run.plan} requestExpired={expired} />
           </Card>
         ) : null}
 
@@ -134,8 +156,8 @@ export function RunDetailPage() {
                     <span className="text-xs text-muted">
                       <RelativeTime iso={step.at} />
                     </span>
-                    <Badge tone={STEP_STATUS[step.status].tone} className="ml-auto">
-                      {STEP_STATUS[step.status].label}
+                    <Badge tone={stepShown(run, step, expired).tone} className="ml-auto">
+                      {stepShown(run, step, expired).label}
                     </Badge>
                   </div>
                   {step.input ? (
@@ -156,150 +178,43 @@ export function RunDetailPage() {
   );
 }
 
-/** What the employee said: their own words, with unverified change claims flagged. */
-function Said({ run }: { run: Run }) {
-  const executions = useWorkspace((state) => state.executions);
-  const deliverable = run.deliverable;
-  const text = deliverable
-    ? [deliverable.summary, ...deliverable.findings, ...deliverable.recommendations].join('\n')
-    : run.result;
-  const changed = executions.some(
-    (execution) => execution.requestId.startsWith(`${run.id}:`) && execution.status === 'succeeded',
+/**
+ * R7.5: why a run that did not finish stopped, what it was for, and what can be done.
+ * Derived while rendering from the records, so it is never out of step with them.
+ */
+function FailureInspection({ run }: { run: Run }) {
+  const workspace = useWorkspace((state) => state);
+  const runs = useRuns((all) => all);
+  const found = useRunRecovery(run);
+  const context = useMemo(
+    () => (found ? runContext(run, workspace, runs) : null),
+    [run, found, workspace, runs],
   );
-  // With no confirmed change at all, any claim of one is not backed by the records.
-  const unverified = changed ? [] : claimedChanges(text);
+  if (!found || !context) return null;
   return (
-    <Card className="p-4">
-      <h2 className="text-sm font-semibold">What the employee said</h2>
-      <p className="mt-0.5 text-xs text-muted">
-        Their own words. They prove nothing on their own; compare with what was executed.
-      </p>
-      {deliverable?.author === 'runtime' ? (
-        <p className="mt-2 text-xs text-muted">
-          The employee did not write a report; Project HQ wrote this because the run ended early.
-        </p>
-      ) : null}
-      {text.trim() === '' ? (
-        <p className="mt-3 text-sm text-muted">Nothing yet.</p>
-      ) : deliverable ? (
-        <div className="mt-3 flex flex-col gap-2 text-sm">
-          {deliverable.objective ? (
-            <p>
-              <span className="text-xs text-muted">Objective · </span>
-              {deliverable.objective}
-            </p>
-          ) : null}
-          <p className="whitespace-pre-wrap break-words">{deliverable.summary}</p>
-          <Items title="Findings" items={deliverable.findings} />
-          <Items title="Recommendations" items={deliverable.recommendations} />
-          <Items title="Outstanding" items={deliverable.outstanding} />
-        </div>
-      ) : (
-        <p className="mt-3 text-sm whitespace-pre-wrap break-words">{run.result}</p>
-      )}
-      {unverified.length > 0 ? (
-        <div
-          role="note"
-          className="mt-3 rounded-md border border-danger/35 bg-danger/10 p-2.5 text-xs"
-        >
-          <p className="font-medium text-danger">Not verified</p>
-          <p className="mt-0.5">
-            This report claims a change, but no change by this run is in the execution records:
-          </p>
-          <ul className="mt-1 list-disc pl-4">
-            {unverified.map((claim) => (
-              <li key={claim} className="break-words">
-                “{claim}”
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </Card>
+    <>
+      <RunFailure run={run} failure={found.failure} recovery={found.recovery} />
+      <RunContext run={run} context={context} />
+    </>
   );
 }
 
-const FAILED = new Set(['failed', 'denied', 'rejected', 'expired', 'cancelled']);
-
-/** What the system executed: this run's actions from the execution and approval records. */
-function Executed({ run }: { run: Run }) {
-  const executions = useWorkspace((state) => state.executions);
-  const approvals = useWorkspace((state) => state.approvals);
-  const own: readonly Execution[] = executions.filter(
-    (execution) =>
-      execution.requestId.startsWith(`${run.id}:`) && execution.action.type !== 'sendMessage',
+/**
+ * R7.6: what a finished run's report was for. A run that did not finish shows this above,
+ * beside why it stopped; a one-off instruction or a conversation is linked to nothing.
+ */
+function WorkContext({ run }: { run: Run }) {
+  const workspace = useWorkspace((state) => state);
+  const runs = useRuns((all) => all);
+  const context = useMemo(
+    () =>
+      (run.link !== null || run.origin === 'retry') &&
+      classifyRunFailure(run, workspace.executions) === null
+        ? runContext(run, workspace, runs)
+        : null,
+    [run, workspace, runs],
   );
-  const approved = own.filter((execution) =>
-    approvals.some((item) => item.executionId === execution.id && item.status === 'approved'),
-  ).length;
-  const counts = [
-    ['Proposed', own.length],
-    ['Approved by you', approved],
-    ['Executed', own.filter((execution) => execution.status === 'succeeded').length],
-    ['Waiting', own.filter((execution) => execution.status === 'awaiting_approval').length],
-    ['Not done', own.filter((execution) => FAILED.has(execution.status)).length],
-  ] as const;
-  return (
-    <Card className="p-4">
-      <h2 className="text-sm font-semibold">What the system executed</h2>
-      <p className="mt-0.5 text-xs text-muted">From the execution and approval records.</p>
-      <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm" aria-label="Action counts">
-        {counts.map(([label, count]) => (
-          <div key={label} className="flex gap-1.5">
-            <dt className="text-muted">{label}</dt>
-            <dd className="font-medium">{count}</dd>
-          </div>
-        ))}
-      </dl>
-      {own.length === 0 ? (
-        <p className="mt-3 text-sm text-muted">No changes were proposed, so nothing was changed.</p>
-      ) : (
-        <ul className="mt-3 flex flex-col gap-2.5" aria-label="Actions">
-          {own.map((execution) => {
-            const approval = approvals.find((item) => item.executionId === execution.id);
-            const status = STEP_STATUS[execution.status];
-            return (
-              <li key={execution.id} className="min-w-0 text-sm">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone={status.tone}>{status.label}</Badge>
-                  <span className="break-words">{execution.summary}</span>
-                </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
-                  {approval ? (
-                    <span>Approval: {APPROVAL_STATUS[approval.status].label.toLowerCase()}</span>
-                  ) : (
-                    <span>No approval needed</span>
-                  )}
-                  {execution.status === 'succeeded'
-                    ? executionEntityIds(execution).map((id) => <EntityRef key={id} id={id} />)
-                    : null}
-                  {execution.error ? (
-                    <span className="text-danger">{execution.error.message}</span>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-function Items({ title, items }: { title: string; items: readonly string[] }) {
-  if (items.length === 0) return null;
-  return (
-    <div>
-      <p className="text-xs font-medium text-muted">{title}</p>
-      <ul className="mt-0.5 list-disc pl-4">
-        {items.map((item, index) => (
-          <li key={`${title}-${String(index)}`} className="break-words">
-            {item}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  return context ? <RunContext run={run} context={context} /> : null;
 }
 
 /**

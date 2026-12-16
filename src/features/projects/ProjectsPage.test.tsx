@@ -153,8 +153,9 @@ describe('project details and lifecycle', () => {
     const created = project('Portal');
     const { router } = renderApp(`/projects/${created.id}`);
     expect(screen.getByRole('heading', { level: 1, name: 'Portal' })).toBeInTheDocument();
-    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(crumbs).getByRole('link', { name: 'Projects' })).toHaveAttribute(
+    // R4: the sheet header links back to the list (was the top bar's breadcrumb).
+    const sheet = screen.getByRole('region', { name: 'Project' });
+    expect(within(sheet).getByRole('link', { name: 'Projects' })).toHaveAttribute(
       'href',
       '/projects',
     );
@@ -165,7 +166,7 @@ describe('project details and lifecycle', () => {
     expect(getWorkspace().activity.at(-1)).toMatchObject({ eventType: 'project.status_changed' });
 
     act(() => {
-      void router.navigate('/');
+      void router.navigate('/dashboard');
     });
     const tile = screen.getByText('Active projects', { selector: 'dt span' }).closest('div');
     expect(tile?.querySelector('dd')).toHaveTextContent('1');

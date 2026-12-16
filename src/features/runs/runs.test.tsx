@@ -113,6 +113,10 @@ vi.mock('@/game/createGame', () => ({
       setViewModel: vi.fn(),
       zoomBy: vi.fn(),
       setVirtualDirection: vi.fn(),
+      setPaused: vi.fn(),
+      setViewportInset: vi.fn(),
+      focusEmployee: vi.fn(() => true),
+      recenter: vi.fn(),
       setBackdrop: vi.fn(),
       select: vi.fn(),
       destroy: vi.fn(),
@@ -312,9 +316,17 @@ describe('operating AI employees (Phase 2.6)', () => {
         source: 'keyboard',
       });
     });
-    const panel = await screen.findByLabelText('AI work');
-    expect(within(panel).getByText(/Now: Waiting for your approval/)).toBeTruthy();
-    expect(within(panel).getByText(/1 proposal waiting for you/)).toBeTruthy();
-    expect(screen.getAllByText('Waiting for your approval').length).toBeGreaterThan(0);
+    // R5: the employee card says so from the run and the approval records.
+    const card = await waitFor(() =>
+      present(document.querySelector<HTMLElement>('[data-employee-card]')),
+    );
+    expect(card.querySelector('[data-employee-now]')).toHaveAttribute(
+      'data-employee-now',
+      'waiting_for_approval',
+    );
+    expect(within(card).getByText('Waiting for your approval')).toBeTruthy();
+    expect(within(card).getByRole('status')).toHaveTextContent(/^Needs you: /);
+    const review = within(card).getByRole('link', { name: 'Review request' });
+    expect(review.getAttribute('href')).toContain('/approvals?request=apr_');
   });
 });

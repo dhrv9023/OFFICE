@@ -2,10 +2,9 @@
 // Usage: node scripts/browser/phase-2-0.mjs <origin> <cdpPort> <outDir>
 // Use a fresh Chrome profile: the scenario seeds its own company.
 //
-// No AI model is involved. The application registers no provider; where a run has
-// to reach the pipeline, this script builds a runtime in the page with a SCRIPTED
-// TEST DOUBLE provider (defined below, in this script only) and the app's real
-// identity-bound gateways, readers and store.
+// No AI model is involved and the provider service is not running. Updated in R1
+// for the current APIs; the Phase 2.0 proposal-pipeline sections were retired
+// (see the note at sections 5–6 for why, and where those guarantees are covered).
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,33 +33,6 @@ const inApp = (body) =>
     const ok = (r) => { if (!r.ok) throw new Error(r.error.message); return r.value; };
     ${body}
   })()`);
-
-/** A runtime wired to the app's real gateways and store, with a scripted test double. */
-const TEST_RUNTIME = `
-  const { createAgentRuntime } = await import('/src/runtime/runtime.ts');
-  const { createProviderRegistry, ProviderError } = await import('/src/runtime/provider.ts');
-  const { getAppStatus } = await import('/src/stores/appStatus.ts');
-  const steps = [];
-  const testDouble = {
-    id: 'browser-test-double', label: 'Browser test double', requiresCredential: false,
-    complete: (request, context) => {
-      const step = steps.shift();
-      if (step === 'hang') return new Promise((_, reject) => context.signal.addEventListener('abort', () => reject(new ProviderError('cancelled', 'aborted'))));
-      return Promise.resolve({ text: '', proposals: step ?? [], usage: { inputTokens: 10, outputTokens: 5 }, stopReason: step ? 'proposals' : 'end' });
-    },
-  };
-  let n = 0;
-  const makeRuntime = (maxRunDurationMs) => createAgentRuntime({
-    gatewayFor, readerFor,
-    configFor: (id) => getWorkspace().agentConfigs[id],
-    providers: createProviderRegistry([testDouble]),
-    credentials: { get: () => null },
-    clock: { now: () => new Date().toISOString() },
-    newRunId: () => 'browser_run_' + String(++n) + '_' + Date.now().toString(36),
-    canPersist: () => { const { phase, save } = getAppStatus(); return phase.status === 'ready' && save.state !== 'error'; },
-    ...(maxRunDurationMs ? { maxRunDurationMs } : {}),
-  });
-`;
 
 const idb = (store) =>
   page.evaluate(`new Promise((resolve) => {
@@ -212,6 +184,10 @@ check(
         'task',
         'dependencies',
         'project',
+        'projects',
+        'projectTasks',
+        'projectActivity',
+        'employees',
         'meetings',
         'messages',
       ].includes(key) && !/state|store|set/i.test(key),
@@ -219,19 +195,22 @@ check(
 );
 
 // ── 4. The shipped runtime: honest about having no provider ─────────────────
+// R1: the browser credential vault was removed in Phase 2.1 (keys live in the
+// provider service). What stays true: no fake run, no execution without a
+// provider, and a credential-like value never enters the workspace.
 const shipped = await inApp(`
-  const { agentRuntime, credentialVault } = await import('/src/app/agentRuntime.ts');
+  const { agentRuntime } = await import('/src/app/agentRuntime.ts');
   const before = getWorkspace().executions.length;
   const unconfigured = await agentRuntime.start('emp_ryan_miller', 'Work on the homepage.');
   ok(commands.updateAgentConfig(me, { employeeId: 'emp_ryan_miller', patch: { provider: 'anthropic', model: 'any-model' } }));
   const noProvider = await agentRuntime.start('emp_ryan_miller', 'Work on the homepage.');
-  credentialVault.set('anthropic', 'sk-test-BROWSER-SECRET-123');
   const keyField = commands.updateAgentConfig(me, { employeeId: 'emp_ryan_miller', patch: { apiKey: 'sk-test-BROWSER-SECRET-123' } });
-  const exported = ok(workspaceLifecycle.exportWorkspace());
+  const exported = ok(await workspaceLifecycle.exportWorkspace());
   ok(commands.updateAgentConfig(me, { employeeId: 'emp_ryan_miller', patch: { provider: null, model: '' } }));
+  const outcome = (r) => r.ok ? r.run.status + ':' + r.run.error?.code : 'refused:' + r.error.code;
   return {
-    unconfigured: unconfigured.ok ? unconfigured.run.state + ':' + unconfigured.run.error?.code : 'refused',
-    noProvider: noProvider.ok ? noProvider.run.state + ':' + noProvider.run.error?.code : 'refused',
+    unconfigured: outcome(unconfigured),
+    noProvider: outcome(noProvider),
     executionsAdded: getWorkspace().executions.length - before,
     keyField: keyField.ok ? 'stored' : keyField.error.code,
     exportHasKey: exported.contents.includes('BROWSER-SECRET'),
@@ -246,114 +225,34 @@ check(
   shipped.noProvider === 'failed:provider_unavailable' && shipped.executionsAdded === 0,
 );
 check('a credential-like configuration field is refused', shipped.keyField === 'validation');
-check('a session credential never appears in the workspace export', !shipped.exportHasKey);
+check('a refused credential never appears in the workspace export', !shipped.exportHasKey);
 await sleep(1200);
-const stored = JSON.stringify([await idb('workspace'), await idb('backups')]);
+const stored = JSON.stringify([await idb('workspace'), await idb('backups'), await idb('runs')]);
 check(
-  'the session credential is in neither the saved workspace nor any backup in IndexedDB',
+  'the refused credential is in neither the saved workspace, the runs nor any backup in IndexedDB',
   !stored.includes('BROWSER-SECRET'),
 );
 
-// ── 5. A run through the real pipeline (scripted test double) ───────────────
-const run = await inApp(`
-  ${TEST_RUNTIME}
-  ok(commands.updateAgentConfig(me, { employeeId: 'emp_ryan_miller', patch: { provider: 'browser-test-double', model: 'scripted' } }));
-  const w = getWorkspace();
-  const task = (title) => Object.values(w.tasks).find(t => t.title === title).id;
-  const runtime = makeRuntime();
-  const proposal = (requestId, type, input, explanation) => ({ requestId, action: { type, input }, explanation });
-
-  // Own task moves; another department's task is denied; deleting has no grant.
-  steps.push([
-    proposal('own', 'changeTaskStatus', { taskId: task('Build homepage'), status: 'in_progress' }, 'Starting the build.'),
-    proposal('other', 'changeTaskStatus', { taskId: task('Design homepage'), status: 'in_progress' }, 'Helping design.'),
-    proposal('del', 'deleteTask', { taskId: task('Legacy footer') }, 'Footer is obsolete.'),
-  ]);
-  const first = await runtime.start('emp_ryan_miller', 'Move the homepage forward.');
-
-  // Grant deletes (the fixed policy still requires approval), then cancel while waiting.
-  const grants = getWorkspace().accessProfiles.emp_ryan_miller.grants;
-  ok(commands.updateAccessProfile(me, { employeeId: 'emp_ryan_miller', grants: [...grants, { permission: 'task.delete', scope: 'own', requiresApproval: false }] }));
-  steps.push([proposal('del2', 'deleteTask', { taskId: task('Legacy footer') }, 'Footer is obsolete.')]);
-  const second = await runtime.start('emp_ryan_miller', 'Clean up.');
-  const busy = await runtime.start('emp_ryan_miller', 'Another thing.');
-  const waitingState = second.ok ? second.run.state : 'refused';
-  const cancelled = runtime.cancel(second.run.id);
-
-  // Cancellation and timeout of a live provider call.
-  steps.push('hang');
-  const live = runtime.start('emp_ryan_miller', 'Think.');
-  await Promise.resolve();
-  runtime.cancel(runtime.activeRunFor('emp_ryan_miller').id);
-  const stopped = await live;
-  steps.push('hang');
-  const timed = await makeRuntime(300).start('emp_ryan_miller', 'Think slowly.');
-
-  ok(commands.updateAgentConfig(me, { employeeId: 'emp_ryan_miller', patch: { provider: null, model: '' } }));
-  const after = getWorkspace();
-  return {
-    first: first.ok ? first.run.actions.map(x => x.status) : null,
-    firstState: first.ok ? first.run.state : null,
-    waitingState,
-    busy: busy.ok ? 'started' : busy.error.code,
-    cancelled: cancelled.ok ? cancelled.run.actions.map(x => x.status) : null,
-    footerExists: Object.values(after.tasks).some(t => t.title === 'Legacy footer'),
-    approval: after.approvals.at(-1)?.status,
-    build: Object.values(after.tasks).find(t => t.title === 'Build homepage').status,
-    design: Object.values(after.tasks).find(t => t.title === 'Design homepage').status,
-    stopped: stopped.ok ? stopped.run.state : null,
-    timed: timed.ok ? timed.run.state : null,
-    actor: after.activity.find(e => e.eventType === 'task.status_changed' && e.actorId === 'emp_ryan_miller')?.actorId,
-  };
-`);
-check(
-  'a run submits through the gateway: own task succeeds, outside scope and no-grant are denied',
-  JSON.stringify(run.first) === JSON.stringify(['succeeded', 'denied', 'denied']) &&
-    run.firstState === 'completed' &&
-    run.build === 'in_progress' &&
-    run.design === 'todo',
-);
-check('the change is attributed to the employee, not the founder', run.actor === 'emp_ryan_miller');
-check(
-  'an action needing approval leaves the run waiting, and a second run for them is refused',
-  run.waitingState === 'waiting_for_approval' && run.busy === 'run_conflict',
-);
-check(
-  'cancelling while waiting withdraws the request: the task is never deleted',
-  JSON.stringify(run.cancelled) === JSON.stringify(['cancelled']) &&
-    run.approval === 'cancelled' &&
-    run.footerExists,
-);
-check(
-  'a live provider call is cancelled, and a slow one times out',
-  run.stopped === 'cancelled' && run.timed === 'timed_out',
-);
-
-// ── 6. Executions survive a reload in IndexedDB ─────────────────────────────
-await sleep(1200);
-await a.go('/approvals');
-const persisted = await a.workspace(
-  `({ statuses: w.executions.map(e => e.status), approval: w.approvals.at(-1)?.status })`,
-);
-check(
-  'execution records and the withdrawn approval survive a reload',
-  JSON.stringify(persisted.statuses) ===
-    JSON.stringify(['succeeded', 'denied', 'denied', 'cancelled']) &&
-    persisted.approval === 'cancelled',
-);
-await shoot('approvals-after-runs-1440');
+// ── 5–6. Retired in R1: the Phase 2.0 proposal pipeline ────────────────────
+// These sections drove a test double speaking the Phase 2.0 provider protocol
+// (proposals, `run.state`, `run.actions`) and expected out-of-scope proposals to be
+// submitted and then DENIED by the gateway. Since Phase 2.1 models speak in tool
+// calls, and since Phase 2.4 a change must be part of an approved plan step, so
+// such a proposal is now REFUSED before it reaches the pipeline. The asserted
+// behaviour no longer exists. Current coverage of the same guarantees:
+//  - gateway denials, scope and attribution: phase-1-8 (actors via gatewayFor);
+//  - refusal before the pipeline: phase-2-1 section 10;
+//  - waiting for approval, resume after reload, expiry (timed_out): phase-2-1;
+//  - one run per employee (run_conflict), cancel: phase-2-2, phase-2-4, phase-2-6;
+//  - executions and runs surviving a reload: phase-1-8, phase-2-1, phase-2-3;
+//  - unit level: src/runtime/runtime.test.ts, src/commands/execution.test.ts.
 
 // ── 7. Talk stays honest: no composer, no generated replies ─────────────────
 await a.go('/office');
 await sleep(1500);
-await a.click(
-  `[...document.querySelectorAll('aside button')].find(b => b.textContent.includes('Ryan Miller'))`,
-);
-await sleep(500);
-await a.click(a.button('Talk', `document.querySelector('aside[aria-label="Office inspector"]')`));
-await sleep(400);
+await a.openProfile('Ryan Miller', 'Talk'); // R5: Talk is a profile tab
 const talk = await page.evaluate(`({
-  note: document.body.textContent.includes('Conversations arrive with AI employees'),
+  note: document.body.textContent.includes('not connected to an AI agent yet') && document.body.textContent.includes('Nothing here is simulated'),
   disabled: [...document.querySelectorAll('textarea')].every(t => t.disabled),
 })`);
 check(

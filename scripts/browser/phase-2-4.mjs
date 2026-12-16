@@ -137,16 +137,12 @@ const shoot = async (name) => {
   if (result.overflow) overflowed.push(name);
   console.log(`  shot ${name}${result.overflow ? '  !! overflow' : ''}`);
 };
-const inspector = `document.querySelector('aside[aria-label="Office inspector"]')`;
+const inspector = a.PROFILE; // R5: Instruct is in the profile's Work tab
 const instructAlex = async (instruction) => {
   await a.go('/office');
   await sleep(1500);
-  await a.click(
-    `[...document.querySelectorAll('aside button')].find(b => b.textContent.includes('Alex Morgan'))`,
-  );
-  await sleep(500);
-  await a.click(a.button('Instruct', inspector));
-  await sleep(700);
+  await a.openProfile('Alex Morgan', 'Work');
+  await sleep(300);
   await a.type(a.labelled(inspector, 'What should Alex Morgan do?'), instruction);
   await a.click(a.button('Start', inspector));
 };

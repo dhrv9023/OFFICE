@@ -1,4 +1,6 @@
 import { EmployeeStatus } from '@/features/common/EmployeeStatus';
+import { useWorkforceActivity } from '@/features/common/useWorkforceActivity';
+import { activityCounts } from '@/features/common/workforceActivity';
 import { ArrowRight, BellOff, Building2, FolderOpen, History } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -44,12 +46,15 @@ export function DashboardPage() {
   const workspace = useWorkspace((state) => state);
   const view = useMemo(() => buildView(workspace), [workspace]);
   const { metrics } = view;
+  // R7.3: people by the R7.1 rule (the office's markers). "Working" counts AI runs
+  // executing; assigned work without a run is counted apart, never as working.
+  const people = usePeople();
   const counted = metrics.tasks - metrics.tasksCancelled;
 
   return (
     <Page
       title="Dashboard"
-      description={summary(view)}
+      description={summary(view, people)}
       actions={
         <Link to={ROUTES.office} className={buttonClasses('secondary')}>
           <Building2 aria-hidden="true" />
@@ -68,19 +73,15 @@ export function DashboardPage() {
             <dl className="grid grid-cols-2 gap-px bg-line lg:grid-cols-5">
               <Metric
                 label="Working"
-                value={metrics.peopleWorking}
+                value={people.working}
                 tone="accent"
-                hint={`of ${String(metrics.employees)} people`}
+                hint={`of ${String(metrics.employees)}${people.assigned > 0 ? ` · ${String(people.assigned)} assigned` : ' people'}`}
                 to={ROUTES.employees}
               />
               <Metric
                 label="Available"
-                value={metrics.peopleAvailable}
-                hint={
-                  metrics.peopleAvailable === 1
-                    ? 'person with no open work'
-                    : 'people with no open work'
-                }
+                value={people.available}
+                hint={'nothing needs them'}
                 to={ROUTES.employees}
               />
               <Metric
@@ -95,7 +96,9 @@ export function DashboardPage() {
                 value={metrics.tasksInProgress}
                 tone="accent"
                 hint={
-                  metrics.tasksInProgress === 1 ? 'task being worked on' : 'tasks being worked on'
+                  metrics.tasksInProgress === 1
+                    ? 'task marked in progress'
+                    : 'tasks marked in progress'
                 }
                 to={tasksUrl(ROUTES.tasks, { status: 'in_progress' })}
               />
@@ -148,7 +151,7 @@ export function DashboardPage() {
 
         <div className="grid grid-cols-1 gap-x-8 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
           <CurrentProjects view={view} />
-          <TeamOverview view={view} />
+          <TeamOverview view={view} people={people} />
           <RecentActivity view={view} workspace={workspace} />
           <RecentNotifications view={view} />
         </div>
@@ -161,13 +164,30 @@ export function DashboardPage() {
 
 type DashboardView = ReturnType<typeof buildView>;
 
+interface People {
+  /** AI runs executing now. */
+  readonly working: number;
+  /** Assigned work, no AI run executing (the office's clipboard). */
+  readonly assigned: number;
+  /** Nothing that needs them or shows on them. */
+  readonly available: number;
+}
+
+function usePeople(): People {
+  const counts = activityCounts(useWorkforceActivity());
+  return {
+    working: counts.working,
+    assigned: counts.byState.assigned,
+    available: counts.byState.available,
+  };
+}
+
 function buildView(workspace: WorkspaceState) {
   const team = selectEmployeeSummaries(workspace);
   return {
     metrics: selectDashboardMetrics(workspace, todayIso()),
     projects: selectCurrentProjects(workspace),
     team,
-    working: team.filter((member) => member.status === 'working').length,
     activity: selectRecentActivity(workspace, RECENT_ACTIVITY),
     notifications: selectNotifications(workspace).slice(0, RECENT_NOTIFICATIONS),
     departments: selectDepartmentOverview(workspace),
@@ -175,9 +195,9 @@ function buildView(workspace: WorkspaceState) {
 }
 
 /** One honest sentence about the company right now. */
-function summary(view: DashboardView): string {
-  const { metrics, team, working } = view;
-  const people = `${String(working)} of ${String(team.length)} ${team.length === 1 ? 'person is' : 'people are'} working`;
+function summary(view: DashboardView, people: People): string {
+  const { metrics, team } = view;
+  const working = `${String(people.working)} of ${String(team.length)} ${team.length === 1 ? 'person is' : 'people are'} working`;
   const projects =
     metrics.activeProjects === 0
       ? 'no project is active yet'
@@ -186,7 +206,7 @@ function summary(view: DashboardView): string {
     metrics.tasksBlocked > 0
       ? ` ${String(metrics.tasksBlocked)} ${metrics.tasksBlocked === 1 ? 'task is' : 'tasks are'} blocked.`
       : '';
-  return `${people} and ${projects}.${blocked}`;
+  return `${working} and ${projects}.${blocked}`;
 }
 
 type MetricTone = 'neutral' | 'accent' | 'secondary' | 'success' | 'danger' | 'warning';
@@ -323,17 +343,17 @@ function CurrentProjects({ view }: { view: DashboardView }) {
   );
 }
 
-function TeamOverview({ view }: { view: DashboardView }) {
+function TeamOverview({ view, people }: { view: DashboardView; people: People }) {
   return (
     <Section
       id="dash-team"
       title="Team"
-      meta={`${String(view.working)} of ${String(view.team.length)} working`}
+      meta={`${String(people.working)} of ${String(view.team.length)} working`}
       action={<SectionLink to={ROUTES.employees}>Everyone</SectionLink>}
     >
       <Card>
         <ul className="divide-y divide-line">
-          {view.team.map(({ employee, department, status, currentTask }) => (
+          {view.team.map(({ employee, department, currentTask }) => (
             <li key={employee.id} className="flex items-center gap-3 px-4 py-3">
               <Avatar avatarId={employee.avatarId} color={department?.color} size="md" />
               <div className="min-w-0 flex-1">
@@ -342,7 +362,7 @@ function TeamOverview({ view }: { view: DashboardView }) {
                   {currentTask ? currentTask.title : employee.role}
                 </p>
               </div>
-              <EmployeeStatus employeeId={employee.id} status={status} />
+              <EmployeeStatus employeeId={employee.id} />
             </li>
           ))}
         </ul>

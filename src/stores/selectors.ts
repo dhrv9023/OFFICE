@@ -101,9 +101,6 @@ export interface DashboardMetrics {
   readonly tasksBlocked: number;
   readonly tasksDone: number;
   readonly tasksCancelled: number;
-  /** People with active work (in progress) and with no open work at all. */
-  readonly peopleWorking: number;
-  readonly peopleAvailable: number;
   /** Open tasks past their deadline (as of `today`). */
   readonly tasksOverdue: number;
   /** Open tasks nobody owns. */
@@ -120,12 +117,7 @@ export function selectDashboardMetrics(state: WorkspaceState, today: string): Da
   const tasks = Object.values(state.tasks);
   const count = (status: Task['status']) => tasks.filter((task) => task.status === status).length;
   const projects = Object.values(state.projects);
-  const statuses = Object.keys(state.employees).map((id) =>
-    deriveEmployeeStatus(id as EmployeeId, tasks),
-  );
   return {
-    peopleWorking: statuses.filter((status) => status === 'working').length,
-    peopleAvailable: statuses.filter((status) => status === 'idle').length,
     tasksOverdue: tasks.filter((task) => isOverdue(task, today)).length,
     tasksUnassigned: tasks.filter(
       (task) => task.assigneeId === null && !isTerminalStatus(task.status),

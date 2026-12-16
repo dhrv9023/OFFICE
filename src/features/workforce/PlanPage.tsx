@@ -29,13 +29,19 @@ import {
   USER_ACTOR,
   type CoordinationPlan,
   type Priority,
+  type Run,
   type WorkspaceState,
 } from '@/domain/types';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { todayIso } from '@/features/common/presentation';
 import { EntityRef } from '@/features/runs/EntityRef';
+import { useContinue, useRunRecovery } from '@/features/runs/recoveryActions';
+import { REPORT_RETENTION, reportPath } from '@/features/runs/reportLink';
+import { taskLockReason } from '@/features/tasks/taskMoves';
 import { useRuns } from '@/stores/runs';
 import { useWorkspace } from '@/stores/workspace';
-import { ASSIGNMENT_STATUS, PLAN_STATUS, WORKLOAD } from './presentation';
+import { useAssignmentShown } from './assignmentShown';
+import { PLAN_STATUS, WORKLOAD } from './presentation';
 
 /**
  * One business objective (Phase 2.7). As a draft: the founder writes the
@@ -113,6 +119,7 @@ function DraftEditor({ plan }: { plan: CoordinationPlan | null }) {
   const rationale = (useLocation().state as { rationale?: string } | null)?.rationale ?? '';
   const [launching, setLaunching] = useState(false);
   const today = todayIso();
+  const now = useApprovalNow();
 
   const candidates = Object.values(workspace.employees).filter(
     (employee) => scope === 'all' || employee.departmentId === scope,
@@ -314,7 +321,7 @@ function DraftEditor({ plan }: { plan: CoordinationPlan | null }) {
             <ol className="flex flex-col gap-3">
               {rows.map((row, index) => {
                 const workload = workspace.employees[row.employeeId]
-                  ? deriveWorkload(row.employeeId, workspace, runs, today)
+                  ? deriveWorkload(row.employeeId, workspace, runs, today, now)
                   : null;
                 return (
                   <li key={row.id}>
@@ -610,6 +617,7 @@ function LaunchDialog({
 function PlanTracker({ plan }: { plan: CoordinationPlan }) {
   const workspace = useWorkspace((state) => state);
   const runs = useRuns((list) => list);
+  const assignmentShown = useAssignmentShown();
   const [cancelling, setCancelling] = useState(false);
   const report = buildPlanReport(plan, workspace, runs);
   const project = plan.projectId ? workspace.projects[plan.projectId] : undefined;
@@ -687,7 +695,14 @@ function PlanTracker({ plan }: { plan: CoordinationPlan }) {
               const status = assignmentStatus(plan, assignment, workspace, runs);
               const own = runsOfAssignment(plan.id, assignment.id, runs);
               const latest = own.at(-1);
-              const shown = ASSIGNMENT_STATUS[status];
+              const shown = assignmentShown(plan, assignment);
+              const task = assignment.taskId ? workspace.tasks[assignment.taskId] : undefined;
+              // The conditions `reassignAssignment` checks: not started, and a task that can change.
+              const canReassign =
+                plan.status === 'launched' &&
+                own.length === 0 &&
+                task !== undefined &&
+                taskLockReason(task, workspace.projects[task.projectId]) === null;
               return (
                 <li key={assignment.id}>
                   <Card className="p-3 text-sm" aria-label={`Assignment ${assignment.id}`}>
@@ -712,7 +727,7 @@ function PlanTracker({ plan }: { plan: CoordinationPlan }) {
                             .map((id) => {
                               const before = plan.assignments.find((item) => item.id === id);
                               return before
-                                ? `${id} (${ASSIGNMENT_STATUS[assignmentStatus(plan, before, workspace, runs)].label.toLowerCase()})`
+                                ? `${id} (${assignmentShown(plan, before).label.toLowerCase()})`
                                 : id;
                             })
                             .join(', ')}
@@ -727,8 +742,17 @@ function PlanTracker({ plan }: { plan: CoordinationPlan }) {
                           Run <RelativeTime iso={run.startedAt} />
                         </Link>
                       ))}
+                      {latest?.deliverable ? (
+                        <Link
+                          to={reportPath(latest.id)}
+                          aria-label={`Read the report: ${assignment.title}`}
+                          className="rounded-sm font-medium text-accent-strong hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+                        >
+                          Read report
+                        </Link>
+                      ) : null}
                     </div>
-                    {plan.status === 'launched' && own.length === 0 && status !== 'cancelled' ? (
+                    {canReassign ? (
                       <div className="mt-2 max-w-xs">
                         <Select
                           label="Owner (not started yet)"
@@ -752,25 +776,7 @@ function PlanTracker({ plan }: { plan: CoordinationPlan }) {
                         />
                       </div>
                     ) : null}
-                    {status === 'failed' && latest ? (
-                      <Button
-                        size="sm"
-                        icon={RotateCcw}
-                        className="mt-2"
-                        onClick={() => {
-                          void agentRuntime.continueRun(latest.id).then((result) => {
-                            if (result.ok)
-                              toast.success(
-                                'Continuing',
-                                'It cannot repeat anything already done.',
-                              );
-                            else toast.error('Not continued', result.error.message);
-                          });
-                        }}
-                      >
-                        Continue assignment
-                      </Button>
-                    ) : null}
+                    {status === 'failed' && latest ? <ContinueAssignment run={latest} /> : null}
                   </Card>
                 </li>
               );
@@ -808,6 +814,28 @@ function PlanTracker({ plan }: { plan: CoordinationPlan }) {
         </Dialog>
       ) : null}
     </Page>
+  );
+}
+
+/**
+ * R7.7: Continue, offered exactly when the run's own page offers it, or why it is not.
+ * Work that is settled (its task done, the plan ended, given to someone else) says nothing.
+ */
+function ContinueAssignment({ run }: { run: Run }) {
+  const found = useRunRecovery(run);
+  const { busy, continueRun } = useContinue(run, { follow: false });
+  if (!found || found.recovery.settled) return null;
+  if (!found.recovery.canContinue) {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Continuing is not available. {found.recovery.continueUnavailable}
+      </p>
+    );
+  }
+  return (
+    <Button size="sm" icon={RotateCcw} className="mt-2" onClick={continueRun} disabled={busy}>
+      Continue assignment
+    </Button>
   );
 }
 
@@ -853,7 +881,7 @@ function PlanReportView({
       <Card className="p-4">
         <h3 className="text-sm font-semibold">Employee-reported findings</h3>
         <p className="text-xs text-muted">
-          Their own words. Not verified unless a fact above backs it.
+          Their own words. Not verified unless a fact above backs it. {REPORT_RETENTION}
         </p>
         <Attributions items={report.reported} empty="No reports yet." name={name} />
       </Card>

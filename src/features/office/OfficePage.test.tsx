@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { render } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameEventBus, InteractionTarget } from '@/bridge/gameEvents';
 import type { OfficeViewModel } from '@/bridge/officeViewModel';
@@ -14,6 +14,7 @@ import { getWorkspace } from '@/stores/workspace';
 import { DEPT, EMP } from '@/test/factories';
 import { present, unwrap } from '@/test/harness';
 import { freshWorkspace } from '@/test/render';
+import { EmployeeProfilePage } from '@/features/employees/EmployeeProfilePage';
 import { OfficePage } from './OfficePage';
 
 interface FakeGame {
@@ -29,6 +30,11 @@ vi.mock('@/game/createGame', () => ({
       setViewModel: vi.fn(),
       zoomBy: vi.fn(),
       setVirtualDirection: vi.fn(),
+      setPaused: vi.fn(),
+      setViewportInset: vi.fn(),
+      focusEmployee: vi.fn(() => true),
+      recenter: vi.fn(),
+      trackMarkers: vi.fn(),
       setBackdrop: vi.fn(),
       select: vi.fn(),
       destroy: vi.fn(),
@@ -45,10 +51,33 @@ beforeEach(async () => {
   await freshWorkspace();
 });
 
+/**
+ * The office with, since R5, the employee profile route beside it: the office
+ * stays mounted while a profile is open, as in the real shell.
+ */
+function OfficeWithOutlet() {
+  return (
+    <>
+      <OfficePage />
+      <Outlet />
+    </>
+  );
+}
+
 function renderOffice(strict = false) {
-  const router = createMemoryRouter([{ path: '/office', element: <OfficePage /> }], {
-    initialEntries: ['/office'],
-  });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/',
+        element: <OfficeWithOutlet />,
+        children: [
+          { path: 'office', element: null },
+          { path: 'employees/:employeeId', element: <EmployeeProfilePage /> },
+        ],
+      },
+    ],
+    { initialEntries: ['/office'] },
+  );
   const tree = <RouterProvider router={router} />;
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
@@ -120,9 +149,10 @@ describe('office page', () => {
       unwrap(commands.changeTaskStatus(USER_ACTOR, { taskId: task.id, status: 'in_progress' }));
     });
     expect(game.handle.setViewModel.mock.calls.length).toBe(calls + 1);
-    expect(lastView(game).employees.find((employee) => employee.id === EMP.sarah)?.status).toBe(
-      'working',
-    );
+    // R7.2: a task marked in progress with no AI run is assigned work, not execution.
+    expect(
+      lastView(game).employees.find((employee) => employee.id === EMP.sarah)?.activity,
+    ).toEqual({ indicator: 'assigned', executing: false });
   });
 
   it('shows an overview with the location, the team and the rooms', async () => {
@@ -155,7 +185,7 @@ describe('office page', () => {
     expect(inspector).toHaveTextContent(/Press\s*E\s*or click to open/);
   });
 
-  it('opens an employee profile with real actions, and goes back to the overview', async () => {
+  it('R5: opens an employee card from real records, and goes back to the overview', async () => {
     const project = unwrap(commands.createProject(USER_ACTOR, { name: 'Web' }));
     const task = unwrap(
       commands.createTask(USER_ACTOR, {
@@ -175,34 +205,116 @@ describe('office page', () => {
         source: 'keyboard',
       });
     });
-    expect(screen.getByRole('heading', { name: 'Sarah Chen' })).toBeInTheDocument();
-    expect(screen.getByText('UI/UX Designer · UI/UX Design')).toBeInTheDocument();
-    expect(screen.getByText('Working on')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Design homepage/ }).length).toBeGreaterThan(0);
-    expect(screen.getByText('Web · In progress')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: '1 open task, 0 done' })).toBeInTheDocument();
-    for (const action of [
-      'Assign a new task',
-      /Assign an existing task/,
-      'Talk',
-      'Meet',
-      'Rename Sarah Chen',
-      'Reassign',
-      'All their tasks on the board',
-    ]) {
-      expect(screen.getByRole('button', { name: action })).toBeInTheDocument();
-    }
+    // The card: who, role and department, what they are doing, three actions.
+    const card = present(document.querySelector<HTMLElement>('[data-employee-card]'));
+    expect(within(card).getByRole('heading', { name: 'Sarah Chen' })).toBeInTheDocument();
+    expect(within(card).getByText('UI/UX Designer · UI/UX Design')).toBeInTheDocument();
+    // A task marked "in progress" is not shown as working: there is no AI run.
+    expect(within(card).getByText('Task in progress')).toBeInTheDocument();
+    expect(within(card).getByText(/Design homepage · no AI run right now/)).toBeInTheDocument();
+    expect(card.querySelector('[data-employee-now]')).toHaveAttribute(
+      'data-employee-now',
+      'assigned',
+    );
+    expect(within(card).queryByText(/Working/)).toBeNull();
     expect(
-      screen.getByText('Task "Design homepage" was assigned to Sarah Chen.'),
-    ).toBeInTheDocument();
+      within(card)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Set up', 'Talk', 'Profile']);
+    expect(within(card).getByText(/Not set up for AI work/)).toBeInTheDocument();
     expect(useUiStore.getState().selectedEmployeeId).toBe(EMP.sarah);
     expect(game.handle.select).toHaveBeenLastCalledWith('employee:emp_sarah_chen');
     expect(lastView(game).selectedEmployeeId).toBe(EMP.sarah);
+    // Opening the card moved nothing.
+    expect(game.handle.focusEmployee).not.toHaveBeenCalled();
+    expect(game.handle.zoomBy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
     expect(useUiStore.getState().selectedEmployeeId).toBeNull();
     expect(game.handle.select).toHaveBeenLastCalledWith(null);
     expect(screen.getByText('You are in')).toBeInTheDocument();
+  });
+
+  it('R5: the profile keeps every action the inspector had, across four tabs', async () => {
+    const project = unwrap(commands.createProject(USER_ACTOR, { name: 'Web' }));
+    const task = unwrap(
+      commands.createTask(USER_ACTOR, {
+        projectId: project.id,
+        departmentId: DEPT.design,
+        title: 'Design homepage',
+        assigneeId: EMP.sarah,
+      }),
+    );
+    unwrap(commands.changeTaskStatus(USER_ACTOR, { taskId: task.id, status: 'in_progress' }));
+    renderOffice();
+    const game = await readyGame();
+    act(() => {
+      game.bus.emit('interaction.activate', {
+        target: { kind: 'employee', employeeId: EMP.sarah },
+        label: 'Sarah Chen',
+        source: 'keyboard',
+      });
+    });
+    fireEvent.click(screen.getByRole('link', { name: "Open Sarah Chen's profile" }));
+    const profile = present(document.querySelector<HTMLElement>('[data-employee-profile]'));
+    // One identity header, one tab list, four tabs.
+    expect(within(profile).getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(
+      within(profile).getByRole('heading', { level: 1, name: 'Sarah Chen' }),
+    ).toBeInTheDocument();
+    expect(within(profile).getAllByRole('tablist')).toHaveLength(1);
+    expect(
+      within(profile)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['Overview', 'Work', 'Talk', 'Settings']);
+    const tab = (name: string) => {
+      fireEvent.click(within(profile).getByRole('tab', { name }));
+    };
+    const has = (name: string | RegExp) => within(profile).getByRole('button', { name });
+
+    // Overview: one readiness block, meetings, skills, recent activity.
+    expect(within(profile).getAllByRole('region', { name: 'Readiness' })).toHaveLength(1);
+    has('Meet');
+    expect(
+      within(profile).getByText('Task "Design homepage" was assigned to Sarah Chen.'),
+    ).toBeInTheDocument();
+    expect(within(profile).getByRole('link', { name: 'All their activity' })).toBeInTheDocument();
+
+    tab('Work');
+    expect(within(profile).getByRole('img', { name: '1 open task, 0 done' })).toBeInTheDocument();
+    for (const action of [
+      'Assign a new task',
+      /Assign an existing task/,
+      'Reassign',
+      'All their tasks on the board',
+      /Design homepage/,
+      'Start',
+    ]) {
+      has(action);
+    }
+    expect(within(profile).getByText('Web')).toBeInTheDocument();
+
+    tab('Talk');
+    expect(within(profile).getByRole('button', { name: /Send/ })).toBeInTheDocument();
+
+    tab('Settings');
+    for (const action of [
+      'Rename Sarah Chen',
+      'Manage AI access',
+      'Configure AI',
+      'See the UI/UX Design team',
+    ]) {
+      has(action);
+    }
+    expect(within(profile).getByText('No AI provider configured.')).toBeInTheDocument();
+    // No nested back bars and no second identity header anywhere.
+    expect(within(profile).queryByRole('button', { name: /^Back to/ })).toBeNull();
+    expect(within(profile).getAllByRole('heading', { name: 'Sarah Chen' })).toHaveLength(1);
+    // The office (and its game) stayed as it was.
+    expect(games).toHaveLength(1);
+    expect(game.handle.focusEmployee).not.toHaveBeenCalled();
   });
 
   it('selects someone from the team list, just like walking up to them', async () => {
@@ -212,6 +324,95 @@ describe('office page', () => {
     fireEvent.click(within(inspector).getByRole('button', { name: /Ryan Miller/ }));
     expect(screen.getByRole('heading', { name: 'Ryan Miller' })).toBeInTheDocument();
     expect(game.handle.select).toHaveBeenLastCalledWith('employee:emp_ryan_miller');
+  });
+
+  it('R3: choosing someone in the team list moves the camera to them, and nothing else', async () => {
+    renderOffice();
+    const game = await readyGame();
+    const before = getWorkspace();
+    const inspector = screen.getByRole('complementary', { name: 'Office inspector' });
+    fireEvent.click(within(inspector).getByRole('button', { name: /Ryan Miller/ }));
+    expect(game.handle.focusEmployee).toHaveBeenCalledWith('emp_ryan_miller');
+    expect(screen.getByRole('heading', { name: 'Ryan Miller' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    // Camera only: the workspace (business state) is the very same object.
+    expect(getWorkspace()).toBe(before);
+  });
+
+  it('R3: says so when someone cannot be shown, and still opens their details', async () => {
+    renderOffice();
+    const game = await readyGame();
+    game.handle.focusEmployee.mockReturnValue(false);
+    const inspector = screen.getByRole('complementary', { name: 'Office inspector' });
+    fireEvent.click(within(inspector).getByRole('button', { name: /Ryan Miller/ }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Ryan Miller can't be shown in the office right now.",
+    );
+    expect(screen.getByRole('heading', { name: 'Ryan Miller' })).toBeInTheDocument();
+  });
+
+  it('R3: offers recenter only once the camera has left the founder', async () => {
+    renderOffice();
+    const game = await readyGame();
+    const recenter = screen.getByRole('button', { name: 'Recenter on you' });
+    expect(recenter).toBeDisabled();
+    act(() => {
+      game.bus.emit('camera.follow', { following: false });
+    });
+    expect(recenter).toBeEnabled();
+    fireEvent.click(recenter);
+    expect(game.handle.recenter).toHaveBeenCalledTimes(1);
+    act(() => {
+      game.bus.emit('camera.follow', { following: true });
+    });
+    expect(recenter).toBeDisabled();
+  });
+
+  it('R3/R4 (#22): camera controls sit beside a side sheet, stack in a narrow strip, and go only when nothing is left', async () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 700 }));
+    try {
+      const control: { set: (value: number | null) => void } = { set: () => undefined };
+      const setCover = (value: number | null) => {
+        control.set(value);
+      };
+      function Covered() {
+        const [coverLeft, set] = useState<number | null>(null);
+        useEffect(() => {
+          control.set = set;
+        }, []);
+        return <OfficePage coverLeft={coverLeft} />;
+      }
+      const router = createMemoryRouter([{ path: '/office', element: <Covered /> }], {
+        initialEntries: ['/office'],
+      });
+      render(<RouterProvider router={router} />);
+      const game = await readyGame();
+      const group = () => screen.queryByRole('group', { name: 'Camera' });
+      expect(group()).toHaveStyle({ right: '12px' });
+      act(() => {
+        setCover(600);
+      });
+      expect(group()).toHaveStyle({ right: '412px' });
+      expect(game.handle.setViewportInset).toHaveBeenLastCalledWith(400);
+      act(() => {
+        setCover(100); // 900 px covered: 100 px of office left (a tablet beside a side sheet)
+      });
+      // R4: still there, one button wide, every control usable.
+      expect(group()).toHaveAttribute('data-layout', 'column');
+      expect(group()).toHaveStyle({ right: '912px' });
+      for (const name of ['Recenter on you', 'Zoom out', 'Zoom in']) {
+        expect(within(present(group())).getByRole('button', { name })).toBeInTheDocument();
+      }
+      act(() => {
+        setCover(40); // 960 px covered: 40 px left, too little for a button
+      });
+      expect(group()).toBeNull();
+      expect(games).toHaveLength(1);
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it('describes departments, the meeting room and objects with live data', async () => {
@@ -275,7 +476,12 @@ describe('office page', () => {
 });
 
 describe('managing the workforce from the office (Phase 1.6)', () => {
-  async function openEmployee(employeeId: (typeof EMP)[keyof typeof EMP], label: string) {
+  /** R5: walk up to someone (the card), open their profile, and go to a tab. */
+  async function openEmployee(
+    employeeId: (typeof EMP)[keyof typeof EMP],
+    label: string,
+    tab: 'Overview' | 'Work' | 'Talk' | 'Settings' = 'Work',
+  ) {
     renderOffice();
     const game = await readyGame();
     act(() => {
@@ -285,6 +491,8 @@ describe('managing the workforce from the office (Phase 1.6)', () => {
         source: 'keyboard',
       });
     });
+    fireEvent.click(screen.getByRole('link', { name: `Open ${label}'s profile` }));
+    fireEvent.click(screen.getByRole('tab', { name: tab }));
     return game;
   }
 
@@ -397,12 +605,13 @@ describe('managing the workforce from the office (Phase 1.6)', () => {
     expect(getWorkspace().activity.at(-1)?.description).toBe(
       'Task "Design header" was reassigned from Sarah Chen to Emma Wilson.',
     );
-    // Sarah is free again and Emma is working: the office view model follows.
-    expect(screen.getByText('Free to take on new work.')).toBeInTheDocument();
+    // Sarah has nothing left: the profile follows the shared state.
+    expect(screen.getByText('Nothing assigned right now.')).toBeInTheDocument();
+    expect(screen.getAllByText('No open work').length).toBeGreaterThan(0);
   });
 
   it('renames an employee; the profile, team list and office labels all follow', async () => {
-    const game = await openEmployee(EMP.sarah, 'Sarah Chen');
+    const game = await openEmployee(EMP.sarah, 'Sarah Chen', 'Settings');
     fireEvent.click(screen.getByRole('button', { name: 'Rename Sarah Chen' }));
     const form = dialog('Rename employee');
     expect(within(form).getByText('Sarah Chen')).toBeInTheDocument();
@@ -421,22 +630,28 @@ describe('managing the workforce from the office (Phase 1.6)', () => {
     expect(screen.queryByRole('dialog', { name: 'Rename employee' })).toBeNull();
 
     expect(getWorkspace().employees[EMP.sarah]).toMatchObject({ id: EMP.sarah, name: 'Sarah Lee' });
-    expect(screen.getByRole('heading', { name: 'Sarah Lee' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sarah Lee' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(screen.getByText('Sarah Chen was renamed to Sarah Lee.')).toBeInTheDocument();
     const sprite = lastView(game).employees.find((employee) => employee.id === EMP.sarah);
     expect(sprite).toMatchObject({ name: 'Sarah Lee', avatarId: 'avatar_sarah_chen' });
   });
 
   it('opens Talk without pretending the employee can answer', async () => {
-    await openEmployee(EMP.ryan, 'Ryan Miller');
-    fireEvent.click(screen.getByRole('button', { name: 'Talk' }));
+    await openEmployee(EMP.ryan, 'Ryan Miller', 'Talk');
     expect(screen.getByRole('note')).toHaveTextContent(
       'Ryan Miller is not connected to an AI agent yet',
     );
     expect(screen.getByRole('textbox', { name: /not available yet/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Send/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Ryan Miller' }));
-    expect(screen.getByRole('button', { name: 'Assign a new task' })).toBeInTheDocument();
+    // R5: what is missing is explained once, in the readiness block, with its actions.
+    fireEvent.click(screen.getByRole('button', { name: 'See what is missing' }));
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    const readiness = screen.getByRole('region', { name: 'Readiness' });
+    expect(readiness).toHaveAttribute('data-readiness', 'not_ready');
+    expect(within(readiness).getByText('AI access is disabled.')).toBeInTheDocument();
+    expect(within(readiness).getByRole('button', { name: 'Manage AI access' })).toBeInTheDocument();
+    expect(within(readiness).getByRole('button', { name: 'Configure AI' })).toBeInTheDocument();
   });
 });
 
@@ -601,6 +816,9 @@ describe('meeting times, lifecycle and presence (Phase 1.7)', () => {
         source: 'pointer',
       });
     });
-    expect(screen.getByText('In a meeting: Kick-off')).toBeInTheDocument();
+    // R5: the card's status line (a real meeting record).
+    const card = present(document.querySelector<HTMLElement>('[data-employee-card]'));
+    expect(within(card).getByText('In a meeting')).toBeInTheDocument();
+    expect(within(card).getByText(/Kick-off/)).toBeInTheDocument();
   });
 });

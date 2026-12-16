@@ -16,11 +16,14 @@ import {
   type WorkloadState,
 } from '@/domain/rules/coordination';
 import { classifyRunFailure } from '@/domain/rules/runInsight';
+import { awaitsDecision } from '@/domain/rules/runs';
 import { isTerminalStatus } from '@/domain/types';
+import { useApprovalNow } from '@/features/common/approvalNow';
 import { todayIso } from '@/features/common/presentation';
 import { useRuns } from '@/stores/runs';
 import { useWorkspace } from '@/stores/workspace';
-import { ASSIGNMENT_STATUS, PLAN_STATUS, WORKLOAD } from './presentation';
+import { useAssignmentShown } from './assignmentShown';
+import { PLAN_STATUS, WORKLOAD } from './presentation';
 
 /**
  * The founder's view of the whole workforce (Phase 2.7): who is available,
@@ -31,6 +34,8 @@ export function WorkforcePage() {
   const workspace = useWorkspace((state) => state);
   const runs = useRuns((list) => list);
   const today = todayIso();
+  const now = useApprovalNow();
+  const assignmentShown = useAssignmentShown();
   const [department, setDepartment] = useState('all');
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [status, setStatus] = useState<'all' | WorkloadState>('all');
@@ -42,10 +47,10 @@ export function WorkforcePage() {
       Object.values(workspace.employees).map((employee) => ({
         employee,
         department: workspace.departments[employee.departmentId],
-        workload: deriveWorkload(employee.id, workspace, runs, today),
+        workload: deriveWorkload(employee.id, workspace, runs, today, now),
         assignments: openAssignmentsOf(employee.id, workspace, runs),
       })),
-    [workspace, runs, today],
+    [workspace, runs, today, now],
   );
   const lastFailure = (employeeId: EmployeeId) => {
     const latest = [...runs].reverse().find((run) => run.employeeId === employeeId);
@@ -66,7 +71,7 @@ export function WorkforcePage() {
   const overdue = Object.values(workspace.tasks).filter(
     (task) => !isTerminalStatus(task.status) && task.deadline !== null && task.deadline < today,
   ).length;
-  const pendingApprovals = workspace.approvals.filter((item) => item.status === 'pending').length;
+  const pendingApprovals = workspace.approvals.filter((item) => awaitsDecision(item, now)).length;
   const drafts = workspace.plans.filter((plan) => plan.status === 'draft').length;
 
   const needle = search.trim().toLowerCase();
@@ -131,7 +136,8 @@ export function WorkforcePage() {
       title="Workforce"
       description="Who is doing what, who is free, what is blocked, and what needs your decision."
       actions={
-        <Link to={`${ROUTES.workforce}/plans/new`} className={buttonClasses('primary')}>
+        // R6: the five-step "New work" (the old one-page editor stays at its address).
+        <Link to={ROUTES.newWork} className={buttonClasses('primary')}>
           <Plus className="size-4" aria-hidden="true" /> New objective
         </Link>
       }
@@ -257,10 +263,7 @@ export function WorkforcePage() {
                           {assignments.length > 0 ? (
                             <ul className="mt-1.5 flex flex-col gap-0.5 text-xs">
                               {assignments.map(({ plan, assignment }) => {
-                                const s =
-                                  ASSIGNMENT_STATUS[
-                                    assignmentStatus(plan, assignment, workspace, runs)
-                                  ];
+                                const s = assignmentShown(plan, assignment);
                                 return (
                                   <li
                                     key={`${plan.id}:${assignment.id}`}
