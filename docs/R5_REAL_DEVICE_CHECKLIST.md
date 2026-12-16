@@ -10,15 +10,25 @@ is the minimum; add an iPhone if one is available.
 
 ## Before you start
 
-1. On the computer: `npm run build`, then `npx vite preview --host` (from PowerShell on `E:\`). Note the
-   "Network" address it prints, for example `http://192.168.1.20:4173`.
-2. Phone and computer on the same Wi-Fi. Open that address in the phone's browser.
-3. The workspace on the phone is its own (data is saved per browser; nothing syncs from the computer).
-   AI runs need the provider service on the computer and will not work from the phone: that is expected,
-   and the readiness block should say so plainly.
-4. To have something to approve without AI: this cannot be created from the phone's UI. Steps 9 and 10
-   can only be checked if the workspace has a pending request; otherwise mark them "Not tested (no
-   request)" rather than Pass.
+_Setup corrected on 2026-12-16. The earlier version opened the app over Wi-Fi at `http://192.168…`. That cannot work: the
+app needs browser features that exist only on HTTPS or `localhost`, and it stops at "Your workspace couldn't be opened"
+(`POST_R7_MERGE_READINESS.md`, warning 1). This USB setup has not been tried on a phone yet._
+
+**Android phone or tablet, by USB**
+
+1. On the computer: `npm run build`, then `npx vite preview --host 127.0.0.1` (from PowerShell on `E:\`). Leave it running. For steps
+   with AI work, also run `npm run provider-service` in a second window.
+2. On the device: turn on Developer options and USB debugging, connect the cable, and accept the question it shows.
+3. In Chrome on the computer: open `chrome://inspect/#devices`, choose "Port forwarding", add port `4173` to
+   `127.0.0.1:4173`, and tick "Enable port forwarding". Keep that page open.
+4. In Chrome on the device: open `http://localhost:4173`. The office should appear.
+
+**iPhone or iPad:** this setup does not work there. An HTTPS address is needed; mark it "Not tested" until there is one.
+
+**Data.** The device has its own workspace; nothing syncs from the computer. To have something to review, prepare a workspace on the
+computer with at least one pending request, one failed run, one plan and a person who needs you. Export it (Settings), copy the
+file to the device and import it there (Settings). Importing **replaces** the workspace on the device. A request expires after 24 hours unless you
+changed that, so export shortly before testing. If something could not be prepared, mark its steps "Not tested", not Pass.
 
 | Device | OS version | Browser and version | Screen (portrait) | Tester | Date |
 | ------ | ---------- | ------------------- | ----------------- | ------ | ---- |
@@ -49,6 +59,18 @@ is the minimum; add an iPhone if one is available.
 | 18  | Accessibility: increase the system font size one or two steps; reload                                  | Text grows; the HUD row and the tabs still fit or wrap without overlapping                                                                                                 |         |        |       |
 | 19  | External keyboard, if you have one: Tab through the HUD; open People; Escape                           | Focus is visible; Escape closes only the top layer; focus returns to the button that opened it                                                                             |         |        |       |
 | 20  | Leave the tab for a minute (switch apps), come back                                                    | The office resumes; nothing is lost; no error screen                                                                                                                       |         |        |       |
+| 21  | With people who need you outside the view: pan the office slowly, then quickly                         | A button for each of them sits at the edge and follows smoothly. It does not cover the top row or the camera controls                                                      |         |        |       |
+| 22  | Tap one of those buttons                                                                               | The office moves to that person and shows their card. Their button disappears while they are in view                                                                       |         |        |       |
+| 23  | Approvals: open a pending request, read it, approve it. Reject another if you have one                 | The buttons are easy to hit and above the home indicator. The request leaves the list, and the number on Needs you goes down                                               |         |        |       |
+| 24  | Open the failed run (Needs you, or Work → Runs)                                                        | "Why it stopped" and "What you can do" are readable without sideways scrolling. The buttons match the situation                                                            |         |        |       |
+| 25  | From that run, open its task, go back, then open its plan, and go back                                 | Each link opens the right page, and Back returns to the run                                                                                                                |         |        |       |
+| 26  | Open a finished run with a report, if there is one                                                     | The report is readable; long lines wrap; nothing pushes the page sideways                                                                                                  |         |        |       |
+| 27  | Work → New work: go through the steps, then close it without launching                                 | The keyboard does not cover the field you type in. Closing offers to keep a draft or discard it; after Discard, nothing was created                                        |         |        |       |
+| 28  | Office → a profile → a run → a task, then press Back (button and swipe) until you are in the office    | Each Back goes one step. No blank page and no step that repeats                                                                                                            |         |        |       |
+| 29  | Reload on a run page, on a profile tab, and in the office                                              | The same page or tab returns. Nothing saved is lost                                                                                                                        |         |        |       |
+| 30  | Leave the app by opening another website in the same tab, then press Back                              | The app returns and works. It may reload once if AI work was running                                                                                                       |         |        |       |
+
+Steps 21 to 30 were added on 2026-12-16 for R6 and R7.
 
 ## What to report back
 
